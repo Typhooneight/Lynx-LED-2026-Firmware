@@ -1,8 +1,5 @@
 #pragma once
-/**
- * STA Wi‑Fi. SoftAP provision handoff is outlined but not fully implemented
- * yet (see device-identity-contract.md §7.2); use secrets.h for lab STA.
- */
+/** STA + SoftAP captive Wi‑Fi provisioning and reset handling. */
 
 #include <Arduino.h>
 
@@ -13,6 +10,7 @@ bool begin();
 bool connectFromNvs(uint32_t timeoutMs = 20000);
 bool isConnected();
 void loop();
+bool inSoftApMode();
 
 /** SoftAP stub name helper: Lynx-{suffix}. */
 String softApSsid(const String& serialOrShortId);

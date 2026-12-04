@@ -5,7 +5,7 @@
  */
 
 #ifndef LYNX_FIRMWARE_VERSION
-#define LYNX_FIRMWARE_VERSION "0.4.0-colour-cycle"
+#define LYNX_FIRMWARE_VERSION "0.5.0-softap-reset"
 #endif
 
 #ifndef LYNX_HW_REVISION
@@ -40,3 +40,9 @@
 
 /** Long-poll wait_ms query (0 = short poll first; raise after Ace Host proves long-poll). */
 #define LYNX_CMD_WAIT_MS 0
+
+/** Hold FLASH button this long to clear Wi‑Fi settings and reboot (ms). */
+#define LYNX_WIFI_RESET_HOLD_MS 4000
+
+/** Rapid onboard LED blink time before restart after Wi‑Fi reset (ms). */
+#define LYNX_WIFI_RESET_SIGNAL_MS 1200
