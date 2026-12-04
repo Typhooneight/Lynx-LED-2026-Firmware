@@ -13,14 +13,29 @@ namespace lynx {
 namespace http_api {
 namespace {
 
+// ESP8266 Arduino WiFiClientSecure is BearSSL-backed.
 WiFiClientSecure g_tls;
-bool g_insecure = true;  // Scaffold: setInsecure until CA bundle / fingerprint decided.
+
+// Ace Host uses public Let’s Encrypt. ESP8266 RAM is tight for a full trust
+// store; setInsecure() is the v1 default. Prefer fingerprint / CertStore later.
+bool g_insecureTls = true;
+
+constexpr uint16_t kHttpTimeoutMs = 12000;
+constexpr uint16_t kTlsRxBuf = 2048;
+constexpr uint16_t kTlsTxBuf = 512;
 
 String apiBase() {
   String base;
   nvs::getApiBase(base);
+  if (base.length() == 0) {
+    base = LYNX_DEFAULT_API_BASE;
+  }
   while (base.endsWith("/")) {
     base.remove(base.length() - 1);
+  }
+  // Accept accidental ".../lynx_led/api" in secrets — normalize to api_base.
+  if (base.endsWith("/api")) {
+    base.remove(base.length() - 4);
   }
   return base;
 }
@@ -35,16 +50,18 @@ bool identity(String& deviceId, String& token) {
   return true;
 }
 
-void applyAuth(HTTPClient& http, const String& deviceId, const String& token) {
+void applyAuth(HTTPClient& http, const String& deviceId, const String& token, bool withJsonBody) {
   http.addHeader(F("Authorization"), String(F("Bearer ")) + token);
   http.addHeader(F("X-Device-Id"), deviceId);
-  http.addHeader(F("Content-Type"), F("application/json"));
-  // Fallback header accepted by PHP if Bearer fails on some clients:
-  http.addHeader(F("X-Device-Token"), token);
+  http.addHeader(F("X-Device-Token"), token);  // PHP fallback if Bearer fails
+  if (withJsonBody) {
+    http.addHeader(F("Content-Type"), F("application/json"));
+  }
+  http.addHeader(F("Connection"), F("close"));
 }
 
 uint64_t nowMs() {
-  // Device clock informational; millis since boot is fine for scaffold ts.
+  // Informational only — Ace Host uses server time for TTL.
   return (uint64_t)millis();
 }
 
@@ -76,14 +93,41 @@ String buildStateJson(const LightingSnapshot& snap, bool heartbeat, const String
   return out;
 }
 
+void resetTls() {
+  g_tls.stop();
+  g_tls.setBufferSizes(kTlsRxBuf, kTlsTxBuf);
+  if (g_insecureTls) {
+    g_tls.setInsecure();
+  }
+}
+
+bool beginRequest(HTTPClient& http, const String& url) {
+  resetTls();
+  http.setTimeout(kHttpTimeoutMs);
+  http.setReuse(false);
+  http.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
+  if (!http.begin(g_tls, url)) {
+    Serial.printf("[http] begin failed url=%s\n", url.c_str());
+    return false;
+  }
+  return true;
+}
+
+void endRequest(HTTPClient& http) {
+  http.end();
+  g_tls.stop();
+}
+
+bool isSuccess(int code) {
+  return code == 200 || code == 204;
+}
+
 }  // namespace
 
 bool begin() {
-  g_tls.setBufferSizes(2048, 512);
-  if (g_insecure) {
-    // Production: pin CA / fingerprint for typhooneight.com Let’s Encrypt.
-    g_tls.setInsecure();
-  }
+  resetTls();
+  Serial.printf("[http] Ace Host client ready (BearSSL insecure=%d)\n", g_insecureTls ? 1 : 0);
+  Serial.printf("[http] api_base=%s\n", apiBase().c_str());
   return true;
 }
 
@@ -103,18 +147,20 @@ bool postState(const LightingSnapshot& snap, bool heartbeat) {
   const String body = buildStateJson(snap, heartbeat, deviceId);
 
   HTTPClient http;
-  if (!http.begin(g_tls, url)) {
-    Serial.println(F("[http] begin(state) failed"));
+  if (!beginRequest(http, url)) {
     return false;
   }
-  applyAuth(http, deviceId, token);
-  Serial.printf("[http] POST state (%u bytes) heartbeat=%d\n", (unsigned)body.length(),
+  applyAuth(http, deviceId, token, true);
+  Serial.printf("[http] POST %s (%u bytes) heartbeat=%d\n", url.c_str(), (unsigned)body.length(),
                 heartbeat ? 1 : 0);
-  // Scaffold: attempt request; tolerate offline / 401 until provisioned against live API.
   const int code = http.POST(body);
-  http.end();
-  Serial.printf("[http] state → %d\n", code);
-  return code == 200 || code == 204;
+  if (!isSuccess(code)) {
+    Serial.printf("[http] state → %d err=%s\n", code, http.errorToString(code).c_str());
+  } else {
+    Serial.printf("[http] state → %d\n", code);
+  }
+  endRequest(http);
+  return isSuccess(code);
 }
 
 bool pollCmd(CmdResult& out, uint16_t waitMs) {
@@ -137,23 +183,23 @@ bool pollCmd(CmdResult& out, uint16_t waitMs) {
   url += F("&limit=1");
 
   HTTPClient http;
-  if (!http.begin(g_tls, url)) {
+  if (!beginRequest(http, url)) {
     return false;
   }
-  applyAuth(http, deviceId, token);
+  applyAuth(http, deviceId, token, false);
   const int code = http.GET();
   if (code == 204) {
-    http.end();
+    endRequest(http);
     return true;  // no command
   }
   if (code != 200) {
-    Serial.printf("[http] cmd poll → %d\n", code);
-    http.end();
+    Serial.printf("[http] cmd poll → %d err=%s\n", code, http.errorToString(code).c_str());
+    endRequest(http);
     return false;
   }
 
   const String payload = http.getString();
-  http.end();
+  endRequest(http);
 
   JsonDocument doc;
   const DeserializationError err = deserializeJson(doc, payload);
@@ -203,13 +249,14 @@ bool postCmdAck(const String& commandId, const char* result, const char* errorMs
 
   HTTPClient http;
   const String url = apiBase() + F("/api/device/cmd/ack");
-  if (!http.begin(g_tls, url)) {
+  if (!beginRequest(http, url)) {
     return false;
   }
-  applyAuth(http, deviceId, token);
+  applyAuth(http, deviceId, token, true);
   const int code = http.POST(body);
-  http.end();
-  return code == 200 || code == 204;
+  Serial.printf("[http] ack id=%s result=%s → %d\n", commandId.c_str(), result, code);
+  endRequest(http);
+  return isSuccess(code);
 }
 
 bool postLwt(const char* reason) {
@@ -233,14 +280,14 @@ bool postLwt(const char* reason) {
 
   HTTPClient http;
   const String url = apiBase() + F("/api/device/lwt");
-  if (!http.begin(g_tls, url)) {
+  if (!beginRequest(http, url)) {
     return false;
   }
-  applyAuth(http, deviceId, token);
+  applyAuth(http, deviceId, token, true);
   const int code = http.POST(body);
-  http.end();
-  Serial.printf("[http] lwt → %d\n", code);
-  return code == 200 || code == 204;
+  Serial.printf("[http] lwt reason=%s → %d\n", reason ? reason : "shutdown", code);
+  endRequest(http);
+  return isSuccess(code);
 }
 
 }  // namespace http_api

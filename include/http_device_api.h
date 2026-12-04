@@ -1,7 +1,7 @@
 #pragma once
 /**
- * MQTT-style HTTPS client (not a broker).
- * Logical topics lynx/{device_id}/state|cmd|lwt → Ace Host paths under api_base.
+ * MQTT-style HTTPS client for Ace Host (not a broker).
+ * Logical topics lynx/{device_id}/state|cmd|lwt → HTTPS paths under api_base.
  *
  * Paths (relative to api_base, e.g. https://www.typhooneight.com/lynx_led):
  *   POST /api/device/state
@@ -9,8 +9,10 @@
  *   POST /api/device/cmd/ack
  *   POST /api/device/lwt
  *
- * Auth: Authorization: Bearer <device_token> + X-Device-Id.
- * Scaffold: builds JSON and documents calls; TLS/HTTP bodies are stubs until certs/creds exist.
+ * Auth: Authorization: Bearer <device_token> + X-Device-Id
+ *       (also sends X-Device-Token as firmware fallback).
+ *
+ * Transport: ESP8266 BearSSL via WiFiClientSecure.
  */
 
 #include <Arduino.h>
@@ -28,13 +30,13 @@ struct CmdResult {
 
 bool begin();
 
-/** POST full state snapshot (or heartbeat). Returns true on HTTP 2xx stub success path. */
+/** POST full state snapshot (or heartbeat). True on HTTP 200/204. */
 bool postState(const LightingSnapshot& snap, bool heartbeat);
 
-/** Short or long poll for one cmd. */
+/** Short or long poll for one cmd (wait_ms=0 preferred on Ace Host). */
 bool pollCmd(CmdResult& out, uint16_t waitMs = 0);
 
-/** Optional ack after apply. */
+/** Ack after local apply / ignore. */
 bool postCmdAck(const String& commandId, const char* result /* ok|ignored|error */,
                 const char* errorMsg = nullptr);
 

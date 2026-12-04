@@ -3,13 +3,15 @@
 16-channel LED dimmer firmware for **ESP8266** (PlatformIO / Arduino).  
 Talks to the Ace Host app at `https://www.typhooneight.com/lynx_led` using **MQTT-style HTTPS** (poll `cmd` / POST `state`) — **not** an MQTT broker.
 
+Live API health: `https://www.typhooneight.com/lynx_led/api/health`
+
 Contracts (project docs, not in this repo):
 
 - Architecture defaults (Ace Host PHP + MySQL; no Cloudflare / VPS / broker)
 - Device identity & SoftAP claim
 - MQTT-style HTTP API (`/api/device/state|cmd|lwt`)
 
-This PR is a **scaffold**: PWM + Wi‑Fi + NVS + presets/fade + HTTPS client stubs. SoftAP UI, OTA flash, and colour-cycle polish come later. **NRF24 is pin defines + stub init only** (future remote; no RF protocol).
+**NRF24** is pin defines + stub init only (future remote; no RF protocol). SoftAP captive UI and GitHub OTA come later.
 
 ---
 
@@ -32,11 +34,11 @@ This PR is a **scaffold**: PWM + Wi‑Fi + NVS + presets/fade + HTTPS client stu
 | CSN | D8 | 15 |
 | IRQ | D4 | 2 |
 
-`lynx::nrf24::beginStub()` parks CE/CSN/IRQ quietly. No SPI radio stack, pairing, or product protocol in this release.
+`lynx::nrf24::beginStub()` parks CE/CSN/IRQ quietly. No SPI radio stack in this release.
 
 ---
 
-## Features in this scaffold
+## Features
 
 | Area | Status |
 |------|--------|
@@ -45,35 +47,81 @@ This PR is a **scaffold**: PWM + Wi‑Fi + NVS + presets/fade + HTTPS client stu
 | Wi‑Fi STA | Connect from NVS (or local `secrets.h`) |
 | NVS (EEPROM blob) | `serial`, `device_id`, `device_token`, Wi‑Fi, `api_base`, last static state |
 | Lighting | OFF + **12 presets** + **master** (0..100) + **fade** stubs; power-restore = last **static** levels |
-| HTTPS device API | POST state, GET cmd poll, POST cmd/ack, POST lwt — JSON shapes per HTTP API doc |
+| HTTPS device API | Real BearSSL/`WiFiClientSecure` client: POST state, GET cmd (short poll), POST cmd/ack, POST lwt |
+| Cmd ops | `set_levels`, `recall_preset`, `set_master`, `set_power`, `set_fade`, `ping`; `ota_nudge` / `set_colour_cycle` ack `ignored` |
 | Secrets | `include/secrets.example.h` only; `secrets.h` gitignored |
 
-Default `api_base`: `https://www.typhooneight.com/lynx_led`.
+Default `api_base`: `https://www.typhooneight.com/lynx_led` (routes are `{api_base}/api/device/...`).
+
+TLS: BearSSL with `setInsecure()` for v1 (ESP8266 RAM; Ace Host Let’s Encrypt). Fingerprint / CertStore can replace this later.
 
 ---
 
-## Build
+## Flash and point at Ace Host
+
+### 1. Provision identity on the server
+
+Use the Ace Host admin/API (or claim QR flow) so the device has a `device_id` + long-lived `device_token`:
 
 ```bash
-# Install PlatformIO Core, then:
+BASE=https://www.typhooneight.com/lynx_led/api
+
+# Session login (admin), then:
+curl -sS -X POST "$BASE/admin/devices/register" \
+  -H "Authorization: Bearer <SESSION>" -H 'Content-Type: application/json' \
+  -d '{"serial":"LYNX-YOUR01","hw_revision":"esp8266-pwm-v1"}'
+
+curl -sS -X POST "$BASE/admin/devices/<DEVICE_ID>/issue-token" \
+  -H "Authorization: Bearer <SESSION>" -H 'Content-Type: application/json' -d '{}'
+```
+
+Production path for homeowners: USB register → claim QR → SoftAP handoff of Wi‑Fi + token (SoftAP UI not in this build — use `secrets.h` for lab boards).
+
+### 2. Local secrets (never commit)
+
+```bash
+cp include/secrets.example.h include/secrets.h
+```
+
+Edit `include/secrets.h`:
+
+```c
+#define LYNX_DEV_WIFI_SSID "your-ssid"
+#define LYNX_DEV_WIFI_PASS "your-password"
+#define LYNX_DEV_DEVICE_ID "uuid-from-register"
+#define LYNX_DEV_DEVICE_TOKEN "token-from-issue-token-or-claim"
+#define LYNX_DEV_API_BASE "https://www.typhooneight.com/lynx_led"
+```
+
+In `platformio.ini`, uncomment:
+
+```ini
+-D LYNX_HAVE_SECRETS
+```
+
+### 3. Build, flash, monitor
+
+```bash
 pio run -e nodemcuv2
 pio run -e nodemcuv2 -t upload
 pio device monitor -b 115200
 ```
 
-Optional local STA smoke test (do **not** commit):
+Serial should show Wi‑Fi OK, then `[http] POST …/api/device/state` → `200`/`204`, and periodic cmd polls / heartbeats.
+
+### 4. Smoke a command from Ace Host
 
 ```bash
-cp include/secrets.example.h include/secrets.h
-# edit SSID / token / device_id
-# add -D LYNX_HAVE_SECRETS to build_flags in platformio.ini
+curl -sS -X POST "$BASE/admin/devices/<DEVICE_ID>/commands" \
+  -H "Authorization: Bearer <SESSION>" -H 'Content-Type: application/json' \
+  -d '{"op":"set_master","payload":{"master":60},"ttl_ms":120000}'
 ```
 
-Production path: USB register → claim QR → SoftAP handoff of Wi‑Fi + `device_token` (see identity contract). SoftAP HTTP server is **not** implemented in this scaffold.
+Firmware short-polls `GET /api/device/cmd?wait_ms=0`, applies the op to local PWM/preset stubs, POSTs ack, then POSTs state.
 
 ---
 
-## Firmware call loop (reference)
+## Firmware call loop
 
 ```
 STA up + device_token
@@ -86,9 +134,7 @@ STA up + device_token
       POST /api/device/lwt { online: false }
 ```
 
-Auth: `Authorization: Bearer <device_token>` + `X-Device-Id: <uuid>`.
-
-TLS: scaffold uses `WiFiClientSecure::setInsecure()` until a CA/fingerprint policy is locked for Ace Host Let’s Encrypt.
+Auth: `Authorization: Bearer <device_token>` + `X-Device-Id: <uuid>` (+ `X-Device-Token` fallback).
 
 ---
 
@@ -97,7 +143,7 @@ TLS: scaffold uses `WiFiClientSecure::setInsecure()` until a CA/fingerprint poli
 ```
 platformio.ini
 include/          pins, config, module headers, secrets.example.h
-src/              main + stubs (pwm, nrf24, nvs, wifi, lighting, http)
+src/              main + pwm, nrf24 stub, nvs, wifi, lighting, https client
 ```
 
 ---
@@ -109,3 +155,4 @@ src/              main + stubs (pwm, nrf24, nvs, wifi, lighting, http)
 - SoftAP captive portal UI
 - GitHub OTA download/flash
 - Committing Wi‑Fi passwords or device tokens
+- Full TLS trust store / cert pinning

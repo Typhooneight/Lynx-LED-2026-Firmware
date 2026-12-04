@@ -1,5 +1,5 @@
 /**
- * Lynx LED 2026 — ESP8266 scaffold
+ * Lynx LED 2026 — ESP8266 firmware
  *
  * Transport: MQTT-style HTTPS to Ace Host (not a broker).
  *   POST {api_base}/api/device/state
@@ -29,6 +29,7 @@ namespace {
 
 uint32_t g_lastHeartbeatMs = 0;
 uint32_t g_lastPollMs = 0;
+bool g_wasConnected = false;
 
 void seedDevIdentityFromSecrets() {
 #if defined(LYNX_HAVE_SECRETS)
@@ -40,10 +41,16 @@ void seedDevIdentityFromSecrets() {
 #endif
 #if defined(LYNX_DEV_API_BASE)
   lynx::nvs::setApiBase(LYNX_DEV_API_BASE);
+#else
+  lynx::nvs::setApiBase(LYNX_DEFAULT_API_BASE);
+#endif
+#if defined(LYNX_DEV_SERIAL)
+  lynx::nvs::setSerial(LYNX_DEV_SERIAL);
 #endif
 #if defined(LYNX_DEV_WIFI_SSID) && defined(LYNX_DEV_WIFI_PASS)
   lynx::nvs::setWifi(LYNX_DEV_WIFI_SSID, LYNX_DEV_WIFI_PASS);
 #endif
+  lynx::nvs::setOwnerBound(true);
 #endif
 }
 
@@ -74,16 +81,16 @@ void applyCommand(const lynx::http_api::CmdResult& cmd) {
     if (!doc["fade_ms"].isNull()) {
       lynx::lighting::setFadeMs((uint16_t)doc["fade_ms"].as<int>());
     }
-    lynx::lighting::recallPreset(slot, true);
+    if (!lynx::lighting::recallPreset(slot, true)) {
+      lynx::http_api::postCmdAck(cmd.commandId, "error", "bad_preset");
+      return;
+    }
   } else if (op == F("set_levels")) {
     if (!doc["fade_ms"].isNull()) {
       lynx::lighting::setFadeMs((uint16_t)doc["fade_ms"].as<int>());
     }
     if (!doc["master"].isNull()) {
       lynx::lighting::setMaster((uint8_t)doc["master"].as<int>(), false);
-    }
-    if (!doc["power_on"].isNull()) {
-      // Apply channels first semantics: set levels then power gate.
     }
     uint16_t channels[LYNX_PWM_CHANNELS] = {0};
     JsonArray arr = doc["channels"].as<JsonArray>();
@@ -124,7 +131,7 @@ void setup() {
   Serial.begin(115200);
   delay(200);
   Serial.println();
-  Serial.println(F("Lynx LED 2026 firmware scaffold"));
+  Serial.println(F("Lynx LED 2026 firmware"));
   Serial.printf("fw=%s hw=%s\n", LYNX_FIRMWARE_VERSION, LYNX_HW_REVISION);
 
   lynx::nvs::begin();
@@ -137,6 +144,7 @@ void setup() {
 
   lynx::wifi::begin();
   const bool online = lynx::wifi::connectFromNvs();
+  g_wasConnected = online;
 
   lynx::http_api::begin();
   if (online) {
@@ -144,7 +152,7 @@ void setup() {
     g_lastHeartbeatMs = millis();
   }
 
-  Serial.println(F("setup complete (MQTT-style HTTPS stubs; NRF24 stub only)"));
+  Serial.println(F("setup complete — MQTT-style HTTPS → Ace Host; NRF24 stub only"));
 }
 
 void loop() {
@@ -152,8 +160,21 @@ void loop() {
   lynx::lighting::loop();
 
   const uint32_t now = millis();
+  const bool connected = lynx::wifi::isConnected();
 
-  if (lynx::wifi::isConnected()) {
+  if (g_wasConnected && !connected) {
+    // Best-effort LWT if the radio briefly comes back; otherwise Ace Host TTL marks offline.
+    Serial.println(F("[main] Wi‑Fi lost"));
+  }
+  if (!g_wasConnected && connected) {
+    Serial.println(F("[main] Wi‑Fi restored — posting state"));
+    lynx::http_api::postState(lynx::lighting::snapshot(), false);
+    g_lastHeartbeatMs = now;
+    g_lastPollMs = now;
+  }
+  g_wasConnected = connected;
+
+  if (connected) {
     if (now - g_lastPollMs >= LYNX_CMD_POLL_MS) {
       g_lastPollMs = now;
       lynx::http_api::CmdResult cmd;
