@@ -12,7 +12,7 @@ Contracts (project docs, not in this repo):
 - MQTT-style HTTP API (`/api/device/state|cmd|lwt`)
 - GitHub Releases OTA (`ota_nudge` + sha256)
 
-On-device **colour-cycle** (`set_colour_cycle`) matches App PR #9: RGB/RGBW groups, palette lerp, stops on preset recall; power-restore uses last **static** levels only. **NRF24** is pin defines + stub init only. SoftAP captive UI comes later.
+On-device **colour-cycle** (`set_colour_cycle`) matches App PR #9: RGB/RGBW groups, palette lerp, stops on preset recall; power-restore uses last **static** levels only. **NRF24** is pin defines + stub init only.
 
 ---
 
@@ -46,6 +46,8 @@ On-device **colour-cycle** (`set_colour_cycle`) matches App PR #9: RGB/RGBW grou
 | PCA9685 @ `0x40` | Init + set channel / all-off |
 | NRF24 | Pin map + stub init |
 | Wi‑Fi STA | Connect from NVS (or local `secrets.h`) |
+| SoftAP captive portal | Auto-starts when Wi‑Fi creds are missing/failed; scans SSIDs and serves setup at `192.168.4.1` |
+| Wi‑Fi reset | Hold FLASH button (GPIO0) ≥4s → clear Wi‑Fi settings, rapid onboard LED blink, restart |
 | NVS (EEPROM blob) | `serial`, `device_id`, `device_token`, Wi‑Fi, `api_base`, last static state |
 | Lighting | OFF + **12 presets** + **master** (0..100) + **fade**; RGB/RGBW **colour-cycle**; power-restore = last **static** levels (not mid-cycle) |
 | HTTPS device API | BearSSL/`WiFiClientSecure`: POST state (incl. `colour_groups`), GET cmd, POST cmd/ack, POST lwt |
@@ -77,7 +79,7 @@ curl -sS -X POST "$BASE/admin/devices/<DEVICE_ID>/issue-token" \
   -H "Authorization: Bearer <SESSION>" -H 'Content-Type: application/json' -d '{}'
 ```
 
-Production path for homeowners: USB register → claim QR → SoftAP handoff of Wi‑Fi + token (SoftAP UI not in this build — use `secrets.h` for lab boards).
+Production path for homeowners: USB register → claim QR → SoftAP handoff of Wi‑Fi + token. Captive portal does not require manual device ID/token entry; it uses stored identity/token automatically.
 
 ### 2. Local secrets (never commit)
 
@@ -109,7 +111,7 @@ pio run -e nodemcuv2 -t upload
 pio device monitor -b 115200
 ```
 
-Serial should show Wi‑Fi OK, then `[http] POST …/api/device/state` → `200`/`204`, and periodic cmd polls / heartbeats. State includes `firmware_version` (currently `0.3.0-ota`).
+Serial should show Wi‑Fi OK, then `[http] POST …/api/device/state` → `200`/`204`, and periodic cmd polls / heartbeats. State includes `firmware_version`.
 
 ### 4. Smoke a lighting command
 
@@ -217,7 +219,6 @@ scripts/          package-release.sh
 
 - MQTT broker client
 - NRF24 remote protocol
-- SoftAP captive portal UI
 - ed25519 signed images / private-repo download tokens on device
 - Dual-slot A/B rollback UI beyond ESP8266 updater defaults
 - Committing Wi‑Fi passwords or device tokens
