@@ -5,7 +5,7 @@
  */
 
 #ifndef LYNX_FIRMWARE_VERSION
-#define LYNX_FIRMWARE_VERSION "0.3.0-ota"
+#define LYNX_FIRMWARE_VERSION "0.4.0-colour-cycle"
 #endif
 
 #ifndef LYNX_HW_REVISION

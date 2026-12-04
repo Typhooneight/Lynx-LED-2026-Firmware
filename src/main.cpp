@@ -132,8 +132,16 @@ void applyCommand(const lynx::http_api::CmdResult& cmd) {
     ESP.restart();
     return;
   } else if (op == F("set_colour_cycle")) {
-    lynx::http_api::postCmdAck(cmd.commandId, "ignored", nullptr);
-    return;
+    const lynx::lighting::ColourCycleOutcome cycle =
+        lynx::lighting::applyColourCycle(doc.as<JsonObjectConst>());
+    if (cycle.result == lynx::lighting::ColourCycleResult::Ignored) {
+      lynx::http_api::postCmdAck(cmd.commandId, "ignored", cycle.error);
+      return;
+    }
+    if (cycle.result == lynx::lighting::ColourCycleResult::Error) {
+      lynx::http_api::postCmdAck(cmd.commandId, "error", cycle.error);
+      return;
+    }
   } else {
     lynx::http_api::postCmdAck(cmd.commandId, "ignored", nullptr);
     return;

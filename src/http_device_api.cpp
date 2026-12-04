@@ -84,7 +84,8 @@ String buildStateJson(const LightingSnapshot& snap, bool heartbeat, const String
     ch.add(snap.channels[i]);
   }
   doc["firmware_version"] = LYNX_FIRMWARE_VERSION;
-  doc["colour_groups"].to<JsonArray>();
+  JsonArray groups = doc["colour_groups"].to<JsonArray>();
+  lighting::appendColourGroups(groups);
   if (heartbeat) {
     doc["heartbeat"] = true;
   }
