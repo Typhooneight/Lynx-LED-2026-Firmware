@@ -12,7 +12,7 @@ Contracts (project docs, not in this repo):
 - MQTT-style HTTP API (`/api/device/state|cmd|lwt`)
 - GitHub Releases OTA (`ota_nudge` + sha256)
 
-**NRF24** is pin defines + stub init only (future remote; no RF protocol). SoftAP captive UI comes later.
+On-device **colour-cycle** (`set_colour_cycle`) matches App PR #9: RGB/RGBW groups, palette lerp, stops on preset recall; power-restore uses last **static** levels only. **NRF24** is pin defines + stub init only. SoftAP captive UI comes later.
 
 ---
 
@@ -47,9 +47,9 @@ Contracts (project docs, not in this repo):
 | NRF24 | Pin map + stub init |
 | Wi‑Fi STA | Connect from NVS (or local `secrets.h`) |
 | NVS (EEPROM blob) | `serial`, `device_id`, `device_token`, Wi‑Fi, `api_base`, last static state |
-| Lighting | OFF + **12 presets** + **master** (0..100) + **fade** stubs; power-restore = last **static** levels |
-| HTTPS device API | BearSSL/`WiFiClientSecure`: POST state, GET cmd, POST cmd/ack, POST lwt |
-| Cmd ops | `set_levels`, `recall_preset`, `set_master`, `set_power`, `set_fade`, `ping`, **`ota_nudge`** |
+| Lighting | OFF + **12 presets** + **master** (0..100) + **fade**; RGB/RGBW **colour-cycle**; power-restore = last **static** levels (not mid-cycle) |
+| HTTPS device API | BearSSL/`WiFiClientSecure`: POST state (incl. `colour_groups`), GET cmd, POST cmd/ack, POST lwt |
+| Cmd ops | `set_levels`, `recall_preset`, `set_master`, `set_power`, `set_fade`, `ping`, `ota_nudge`, **`set_colour_cycle`** |
 | OTA | HTTPS pull of GitHub Release `.bin` (or `manifest.json`), **sha256 verify**, ESP8266 `Updater` flash |
 | Secrets | `include/secrets.example.h` only; `secrets.h` gitignored |
 
