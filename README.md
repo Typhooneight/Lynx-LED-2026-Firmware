@@ -180,8 +180,8 @@ cp include/secrets.example.h include/secrets.h
 Trust model (v1): **HTTPS + sha256**. No device-held GitHub token.
 
 ```bash
-./scripts/package-release.sh 0.5.1
-# → dist/lynx-led-esp8266-v0.5.1.bin + dist/manifest.json
+./scripts/package-release.sh 0.6.0
+# → dist/lynx-led-esp8266-v0.6.0.bin + dist/manifest.json
 ```
 
 Pushing a `v*` tag runs `.github/workflows/release-firmware.yml`.
