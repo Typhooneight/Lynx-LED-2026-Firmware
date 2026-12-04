@@ -35,7 +35,13 @@ On-device **colour-cycle** (`set_colour_cycle`) matches App colour-cycle: RGB/RG
 | CSN | D8 | 15 |
 | IRQ | D4 | 2 |
 
-`lynx::nrf24::beginStub()` parks CE/CSN/IRQ quietly. No SPI radio stack in this release.
+`lynx::nrf24::beginStub()` parks CE/CSN/IRQ quietly (skips forcing CE when it shares GPIO0 with FLASH). No SPI radio stack in this release.
+
+### Controls
+
+| Control | Behaviour |
+|---------|-----------|
+| FLASH (GPIO0) hold ≥4s | Clear Wi‑Fi NVS, rapid onboard LED blink, restart → SoftAP |
 
 ---
 
@@ -45,7 +51,8 @@ On-device **colour-cycle** (`set_colour_cycle`) matches App colour-cycle: RGB/RG
 |------|--------|
 | PCA9685 @ `0x40` | Init + set channel / all-off |
 | NRF24 | Pin map + stub init |
-| SoftAP provision | `Lynx-{last4}` AP + `http://192.168.4.1/` JSON POST / captive HTML |
+| SoftAP provision | `Lynx-{last4}` AP + `http://192.168.4.1/` JSON POST / captive HTML + SSID scan |
+| Wi‑Fi reset | FLASH ≥4s clears STA creds and restarts into SoftAP |
 | Wi‑Fi STA | Connect from NVS after SoftAP (or local `secrets.h`) |
 | NVS (EEPROM blob) | `serial`, `device_id`, `device_token`, `claim_secret` (erased on provision), Wi‑Fi, `api_base`, last static state |
 | Lighting | OFF + **12 presets** + **master** (0..100) + **fade**; RGB/RGBW **colour-cycle**; power-restore = last **static** levels |
@@ -68,7 +75,7 @@ Matches **device-identity-contract.md §7.2**.
 
 | NVS state | Behaviour |
 |-----------|-----------|
-| No `wifi_ssid` (factory / USB flash) | SoftAP stays up until PWA/browser POSTs credentials |
+| No `wifi_ssid` (factory / USB flash / after FLASH reset) | SoftAP stays up until PWA/browser POSTs credentials |
 | Has SSID, STA OK | Normal HTTPS cmd/state loop |
 | Has SSID, STA fails | SoftAP re-opens for re-provision |
 
@@ -77,6 +84,7 @@ Matches **device-identity-contract.md §7.2**.
 - SSID: `Lynx-{last 4 of serial}` (uppercase)
 - Fallback: first 4 hex of `device_id` (hyphens stripped), else chip id nibble
 - IP: **`192.168.4.1`** (open AP, captive DNS redirects)
+- Captive HTML scans nearby SSIDs for manual fallback
 
 ### HTTP API (PWA primary)
 
@@ -99,20 +107,21 @@ Also accepted: `POST /provision`. CORS `*` for SoftAP origin hops.
 |-------|--------|
 | `device_id` matches burned/NVS id | Required when NVS already has an id (`403 device_id_mismatch`) |
 | NVS `device_id` empty | Accepts and stores POST `device_id` |
-| Success | Stores Wi‑Fi + `device_token` + `api_base`, **erases `claim_secret`**, leaves SoftAP, joins STA, **POST `/api/device/state`** with `online: true` |
+| Form-only submit | Uses NVS `device_id` / `device_token` (no manual ID/token fields) |
+| Success | Stores Wi‑Fi + `device_token` + `api_base`, **erases `claim_secret`**, restarts → STA → **POST `/api/device/state`** with `online: true` |
 
-`GET /` — captive-friendly HTML form (manual browser fallback).  
+`GET /` — captive-friendly HTML form (SSID picker).  
 `GET /status` — JSON `{ ap_ssid, serial, device_id, has_wifi, has_device_token, … }`.
 
 ### How to test SoftAP
 
-1. Flash a board **without** `secrets.h` / without Wi‑Fi in NVS (or clear Wi‑Fi via factory-reset path).
-2. Serial monitor should print `[softap] starting AP ssid=Lynx-….`
-3. Join that AP from a phone/laptop; open `http://192.168.4.1/` (captive page may open automatically).
+1. Flash a board **without** `secrets.h` / without Wi‑Fi in NVS (or hold FLASH ≥4s to clear Wi‑Fi).
+2. Serial monitor should print `[wifi] SoftAP portal started ssid=Lynx-….`
+3. Join that AP; open `http://192.168.4.1/` (captive page may open automatically).
 4. After Ace Host **register + claim**, POST the claim JSON fields:
 
 ```bash
-# From a host that can reach the SoftAP (connected to Lynx-XXXX):
+# From a host connected to Lynx-XXXX:
 curl -sS -X POST http://192.168.4.1/ \
   -H 'Content-Type: application/json' \
   -d '{
@@ -124,7 +133,7 @@ curl -sS -X POST http://192.168.4.1/ \
   }'
 ```
 
-5. Expect `{ "ok": true, "joining_sta": true }`, then serial `[wifi] ok` and `[http] POST …/state`.
+5. Expect `{ "ok": true, "joining_sta": true, "restarting": true }`, then serial `[wifi] ok` and `[http] POST …/state`.
 6. Confirm Ace Host inventory shows the device online.
 
 PWA SoftAP handoff must use the **same JSON field names** as above.
@@ -138,7 +147,6 @@ PWA SoftAP handoff must use the **same JSON field names** as above.
 ```bash
 BASE=https://www.typhooneight.com/lynx_led/api
 
-# Session login (admin), then:
 curl -sS -X POST "$BASE/admin/devices/register" \
   -H "Authorization: Bearer <SESSION>" -H 'Content-Type: application/json' \
   -d '{"serial":"LYNX-YOUR01","hw_revision":"esp8266-pwm-v1"}'
@@ -171,32 +179,24 @@ cp include/secrets.example.h include/secrets.h
 
 Trust model (v1): **HTTPS + sha256**. No device-held GitHub token.
 
-### Release packaging
-
 ```bash
-./scripts/package-release.sh 0.5.0
-# → dist/lynx-led-esp8266-v0.5.0.bin
-# → dist/manifest.json
+./scripts/package-release.sh 0.5.1
+# → dist/lynx-led-esp8266-v0.5.1.bin + dist/manifest.json
 ```
 
-Pushing a `v*` tag runs `.github/workflows/release-firmware.yml`, which builds with PlatformIO and attaches both assets to the GitHub Release.
+Pushing a `v*` tag runs `.github/workflows/release-firmware.yml`.
 
-### Ace Host Admin → OTA / USB flash
-
-1. Admin → OTA: pin fleet target to the Release `manifest.json` URL.
-2. Admin Web Serial USB flash can also pull the Release `.bin`.
-
-Device `ota_nudge`: HTTPS GET → sha256 → flash → ack → reboot → `state` reports new `firmware_version`.
+Admin → OTA / Web Serial USB flash can pull the Release `.bin` + `manifest.json`.
 
 ---
 
 ## Firmware call loop
 
 ```
-no wifi_ssid
+no wifi_ssid (or FLASH reset)
   → SoftAP Lynx-**** @ 192.168.4.1
   → POST JSON { wifi_ssid, wifi_password, device_id, device_token, api_base }
-  → NVS store; erase claim_secret; leave SoftAP
+  → NVS store; erase claim_secret; restart
 
 STA up + device_token
   → POST /api/device/state  (online: true, firmware_version)
@@ -216,8 +216,8 @@ Auth: `Authorization: Bearer <device_token>` + `X-Device-Id: <uuid>`.
 
 ```
 platformio.ini
-include/          pins, config, softap_provision, secrets.example.h, …
-src/              main, softap_provision, wifi, nvs, https client, ota, pwm, nrf24 stub
+include/          pins, config, wifi_manager, secrets.example.h, …
+src/              main, wifi_manager (SoftAP+reset), nvs, https client, ota, pwm, nrf24 stub
 scripts/          package-release.sh
 .github/workflows release-firmware.yml (tag → Release assets)
 ```

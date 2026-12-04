@@ -43,3 +43,14 @@
 #ifndef LYNX_NRF24_IRQ
 #define LYNX_NRF24_IRQ D4   // GPIO2
 #endif
+
+// ---- User controls / status ----
+// Lolin/NodeMCU FLASH button is GPIO0 (active LOW).
+#ifndef LYNX_FLASH_BUTTON_PIN
+#define LYNX_FLASH_BUTTON_PIN D3  // GPIO0
+#endif
+
+// Onboard LED is usually GPIO2 (active LOW on ESP8266 boards).
+#ifndef LYNX_STATUS_LED_PIN
+#define LYNX_STATUS_LED_PIN LED_BUILTIN
+#endif

@@ -7,7 +7,6 @@
  *   POST {api_base}/api/device/cmd/ack
  *   POST {api_base}/api/device/lwt
  *
- * Provision: SoftAP Lynx-{serial} @ http://192.168.4.1/ (identity §7.2).
  * Hardware: PCA9685 @ 0x40 (16 ch), NRF24 pin stubs only.
  */
 
@@ -21,7 +20,6 @@
 #include "nvs_store.h"
 #include "ota_update.h"
 #include "pwm_driver.h"
-#include "softap_provision.h"
 #include "wifi_manager.h"
 
 #if defined(LYNX_HAVE_SECRETS)
@@ -33,7 +31,6 @@ namespace {
 uint32_t g_lastHeartbeatMs = 0;
 uint32_t g_lastPollMs = 0;
 bool g_wasConnected = false;
-bool g_softApBoot = false;
 
 void seedDevIdentityFromSecrets() {
 #if defined(LYNX_HAVE_SECRETS)
@@ -56,27 +53,6 @@ void seedDevIdentityFromSecrets() {
 #endif
   lynx::nvs::setOwnerBound(true);
 #endif
-}
-
-void onBecameOnline() {
-  lynx::http_api::postState(lynx::lighting::snapshot(), false);
-  g_lastHeartbeatMs = millis();
-  g_lastPollMs = millis();
-}
-
-bool finishSoftApHandoff() {
-  Serial.println(F("[main] SoftAP handoff → STA"));
-  const bool online = lynx::softap::leaveSoftApAndJoinSta(25000);
-  g_softApBoot = false;
-  g_wasConnected = online;
-  if (online) {
-    onBecameOnline();
-  } else {
-    Serial.println(F("[main] STA failed after SoftAP — restarting SoftAP"));
-    lynx::softap::startListening();
-    g_softApBoot = true;
-  }
-  return online;
 }
 
 void applyCommand(const lynx::http_api::CmdResult& cmd) {
@@ -193,58 +169,34 @@ void setup() {
   lynx::lighting::restoreLastState();
 
   lynx::wifi::begin();
-  lynx::softap::begin();
-  lynx::http_api::begin();
+  const bool online = lynx::wifi::connectFromNvs();
+  g_wasConnected = online;
 
-  // Factory / USB-flash path: no Wi‑Fi yet → stay on SoftAP for claim handoff.
-  if (!lynx::wifi::hasStoredSsid()) {
-    Serial.println(F("[main] unprovisioned — SoftAP Wi‑Fi handoff"));
-    lynx::softap::startListening();
-    g_softApBoot = true;
-    g_wasConnected = false;
-  } else {
-    const bool online = lynx::wifi::connectFromNvs();
-    g_wasConnected = online;
-    g_softApBoot = false;
-    if (online) {
-      onBecameOnline();
-    } else {
-      // Creds present but STA failed — open SoftAP so PWA can re-send Wi‑Fi/token.
-      Serial.println(F("[main] STA failed — SoftAP for re-provision"));
-      lynx::softap::startListening();
-      g_softApBoot = true;
-    }
+  lynx::http_api::begin();
+  if (online) {
+    lynx::http_api::postState(lynx::lighting::snapshot(), false);
+    g_lastHeartbeatMs = millis();
   }
 
-  Serial.println(F("setup complete — SoftAP §7.2 + MQTT-style HTTPS; NRF24 stub only"));
+  Serial.println(F("setup complete — MQTT-style HTTPS → Ace Host; NRF24 stub only"));
 }
 
 void loop() {
-  lynx::lighting::loop();
-
-  if (g_softApBoot || lynx::softap::isListening() ||
-      lynx::softap::mode() == lynx::softap::Mode::ProvisionAccepted) {
-    lynx::softap::loop();
-    if (lynx::softap::mode() == lynx::softap::Mode::ProvisionAccepted) {
-      // Let the HTTP 200 flush to the PWA / browser before tearing down SoftAP.
-      delay(400);
-      finishSoftApHandoff();
-    }
-    delay(10);
-    return;
-  }
-
   lynx::wifi::loop();
+  lynx::lighting::loop();
 
   const uint32_t now = millis();
   const bool connected = lynx::wifi::isConnected();
 
   if (g_wasConnected && !connected) {
+    // Best-effort LWT if the radio briefly comes back; otherwise Ace Host TTL marks offline.
     Serial.println(F("[main] Wi‑Fi lost"));
   }
   if (!g_wasConnected && connected) {
     Serial.println(F("[main] Wi‑Fi restored — posting state"));
-    onBecameOnline();
+    lynx::http_api::postState(lynx::lighting::snapshot(), false);
+    g_lastHeartbeatMs = now;
+    g_lastPollMs = now;
   }
   g_wasConnected = connected;
 

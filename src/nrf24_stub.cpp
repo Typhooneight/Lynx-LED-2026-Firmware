@@ -12,8 +12,14 @@ bool g_ready = false;
 
 bool beginStub() {
   // Drive control pins to a quiet idle; do not init SPI radio stack or RF protocol.
-  pinMode(LYNX_NRF24_CE, OUTPUT);
-  digitalWrite(LYNX_NRF24_CE, LOW);
+  // GPIO0 (NodeMCU FLASH button) is often shared with CE in early prototypes.
+  // Keep FLASH usable for Wi‑Fi reset by not forcing CE when the pins overlap.
+  if (LYNX_NRF24_CE != LYNX_FLASH_BUTTON_PIN) {
+    pinMode(LYNX_NRF24_CE, OUTPUT);
+    digitalWrite(LYNX_NRF24_CE, LOW);
+  } else {
+    pinMode(LYNX_NRF24_CE, INPUT_PULLUP);
+  }
 
   pinMode(LYNX_NRF24_CSN, OUTPUT);
   digitalWrite(LYNX_NRF24_CSN, HIGH);
