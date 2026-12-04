@@ -21,3 +21,4 @@ include/secrets.h
 *.bin
 *.elf
 *.map
+dist/

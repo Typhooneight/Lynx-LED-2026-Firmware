@@ -18,6 +18,7 @@
 #include "lighting_state.h"
 #include "nrf24_stub.h"
 #include "nvs_store.h"
+#include "ota_update.h"
 #include "pwm_driver.h"
 #include "wifi_manager.h"
 
@@ -113,7 +114,24 @@ void applyCommand(const lynx::http_api::CmdResult& cmd) {
     }
   } else if (op == F("ping")) {
     // State POST below acts as reply.
-  } else if (op == F("ota_nudge") || op == F("set_colour_cycle")) {
+  } else if (op == F("ota_nudge")) {
+    const lynx::ota::Outcome ota = lynx::ota::handleNudge(cmd.payloadJson);
+    if (ota.result == lynx::ota::Result::Ignored) {
+      lynx::http_api::postCmdAck(cmd.commandId, "ignored", ota.error);
+      return;
+    }
+    if (ota.result == lynx::ota::Result::Error) {
+      lynx::http_api::postCmdAck(cmd.commandId, "error", ota.error);
+      return;
+    }
+    // Verified image staged — ack before reboot so Ace Host sees completion.
+    lynx::http_api::postCmdAck(cmd.commandId, "ok", nullptr);
+    lynx::http_api::postLwt("reboot");
+    delay(250);
+    Serial.println(F("[ota] reboot into new firmware"));
+    ESP.restart();
+    return;
+  } else if (op == F("set_colour_cycle")) {
     lynx::http_api::postCmdAck(cmd.commandId, "ignored", nullptr);
     return;
   } else {
