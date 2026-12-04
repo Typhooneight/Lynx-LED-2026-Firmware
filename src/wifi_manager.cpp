@@ -27,6 +27,7 @@ uint32_t g_flashPressedAtMs = 0;
 bool g_resetTriggered = false;
 String g_scanOptionsHtml;
 uint32_t g_lastScanMs = 0;
+String g_apSsid;
 
 constexpr uint32_t kScanRefreshMs = 30000;
 
@@ -64,6 +65,15 @@ String htmlEscape(const String& in) {
     else out += c;
   }
   return out;
+}
+
+String lowerCopy(String s) {
+  s.toLowerCase();
+  return s;
+}
+
+bool idsEqual(const String& a, const String& b) {
+  return lowerCopy(a) == lowerCopy(b);
 }
 
 String ssidOptionsHtml() {
@@ -139,6 +149,48 @@ bool bodyField(const String& body, const char* key, String& out) {
   return true;
 }
 
+void sendCors() {
+  g_server.sendHeader(F("Access-Control-Allow-Origin"), F("*"));
+  g_server.sendHeader(F("Access-Control-Allow-Methods"), F("GET, POST, OPTIONS"));
+  g_server.sendHeader(F("Access-Control-Allow-Headers"),
+                      F("Content-Type, Authorization, X-Requested-With"));
+  g_server.sendHeader(F("Access-Control-Max-Age"), F("600"));
+}
+
+void handleOptions() {
+  sendCors();
+  g_server.send(204);
+}
+
+void handleStatus() {
+  String serial;
+  String deviceId;
+  String wifiSsid;
+  String token;
+  nvs::getSerial(serial);
+  nvs::getDeviceId(deviceId);
+  const bool hasWifi = nvs::getWifiSsid(wifiSsid) && wifiSsid.length() > 0;
+  const bool hasToken = nvs::getDeviceToken(token) && token.length() > 0;
+
+  JsonDocument doc;
+  doc["ok"] = true;
+  doc["v"] = LYNX_API_PAYLOAD_V;
+  doc["ap_ssid"] = g_apSsid;
+  doc["ap_ip"] = F("192.168.4.1");
+  doc["serial"] = serial;
+  doc["device_id"] = deviceId;
+  doc["has_wifi"] = hasWifi;
+  doc["has_device_token"] = hasToken;
+  doc["owner_bound"] = nvs::getOwnerBound();
+  doc["firmware_version"] = LYNX_FIRMWARE_VERSION;
+  doc["hw_revision"] = LYNX_HW_REVISION;
+  doc["listening"] = g_softApActive;
+  String out;
+  serializeJson(doc, out);
+  sendCors();
+  g_server.send(200, F("application/json"), out);
+}
+
 void sendPortalPage(const String& note = "") {
   String serial;
   if (!nvs::getSerial(serial) || serial.length() == 0) {
@@ -155,7 +207,7 @@ void sendPortalPage(const String& note = "") {
   html.reserve(3800);
   html += F("<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>");
   html += F("<title>Lynx Wi-Fi Setup</title><style>body{font-family:system-ui;margin:1rem;background:#0f1512;color:#e8efe8}main{max-width:620px;margin:0 auto}label{display:block;margin:.8rem 0 .25rem}input,select,button{width:100%;padding:.7rem;border-radius:8px;border:1px solid #3a4a40;background:#162019;color:#e8efe8}button{margin-top:1rem;background:#77e1a8;color:#03110a;font-weight:700;border:none}small,code{color:#b8c8bc}.note{padding:.6rem .8rem;border:1px dashed #3a4a40;border-radius:8px;margin:.7rem 0}</style></head><body><main>");
-  html += F("<h1>Lynx Wi-Fi setup</h1><p>Connect this device to your home Wi-Fi.</p>");
+  html += F("<h1>Lynx Wi-Fi setup</h1><p>Connect this device to your home Wi-Fi. Primary path is the Lynx PWA JSON POST; this page is a manual fallback.</p>");
   if (note.length() > 0) {
     html += F("<p class='note'>");
     html += htmlEscape(note);
@@ -166,7 +218,8 @@ void sendPortalPage(const String& note = "") {
   html += ssidOptionsHtml();
   html += F("</select><label for='wifi_password'>Wi-Fi password</label><input id='wifi_password' name='wifi_password' type='password' autocomplete='current-password'/>");
   html += F("<button type='submit'>Save & restart</button></form>");
-  html += F("<p class='note'><strong>No manual device ID/token entry required.</strong><br/>");
+  html += F("<p class='note'><strong>No manual device ID/token entry required on this form.</strong><br/>");
+  html += F("PWA may POST JSON with wifi_ssid, wifi_password, device_id, device_token, api_base.<br/>");
   html += F("device_id: <code>");
   html += htmlEscape(deviceId);
   html += F("</code><br/>api_base: <code>");
@@ -174,31 +227,56 @@ void sendPortalPage(const String& note = "") {
   html += F("</code><br/>token: <code>");
   html += (token.length() > 0 ? F("present") : F("missing"));
   html += F("</code></p></main></body></html>");
+  sendCors();
   g_server.send(200, F("text/html; charset=utf-8"), html);
 }
 
 bool applyProvisioning(const String& ssid, const String& pass, const String& deviceIdMaybe,
                        const String& tokenMaybe, const String& apiBaseMaybe, String& error) {
   if (ssid.length() == 0) {
-    error = F("wifi_ssid is required");
+    error = F("wifi_ssid_required");
     return false;
   }
 
+  String burnedId;
+  const bool hasBurned = nvs::getDeviceId(burnedId) && burnedId.length() > 0;
+
   String deviceId = deviceIdMaybe;
-  if (deviceId.length() == 0) nvs::getDeviceId(deviceId);
+  if (deviceId.length() == 0) {
+    deviceId = burnedId;
+  } else if (hasBurned && !idsEqual(burnedId, deviceId)) {
+    error = F("device_id_mismatch");
+    return false;
+  }
+
   String token = tokenMaybe;
   if (token.length() == 0) nvs::getDeviceToken(token);
   if (deviceId.length() == 0 || token.length() == 0) {
-    error = F("device_id/device_token missing; claim or issue token first");
+    error = F("device_id_or_token_missing");
     return false;
   }
 
-  nvs::setWifi(ssid, pass);
-  nvs::setDeviceId(deviceId);
-  nvs::setDeviceToken(token);
-  if (apiBaseMaybe.length() > 0) {
-    nvs::setApiBase(apiBaseMaybe);
+  String base = apiBaseMaybe;
+  if (base.length() == 0) {
+    nvs::getApiBase(base);
   }
+  while (base.endsWith("/")) {
+    base.remove(base.length() - 1);
+  }
+  if (base.endsWith("/api")) {
+    base.remove(base.length() - 4);
+  }
+  if (base.length() == 0) {
+    base = LYNX_DEFAULT_API_BASE;
+  }
+
+  nvs::setWifi(ssid, pass);
+  if (!hasBurned) {
+    nvs::setDeviceId(deviceId);
+  }
+  nvs::setDeviceToken(token);  // also erases claim_secret
+  nvs::clearClaimSecret();
+  nvs::setApiBase(base);
   nvs::setOwnerBound(true);
   return true;
 }
@@ -211,12 +289,14 @@ void handleProvisionPost() {
   String apiBase;
 
   const String contentType = g_server.header(F("Content-Type"));
-  if (contentType.indexOf(F("application/json")) >= 0) {
+  const bool wantJson = contentType.indexOf(F("application/json")) >= 0;
+  if (wantJson) {
     JsonDocument doc;
     const DeserializationError err = deserializeJson(doc, g_server.arg("plain"));
     if (err) {
+      sendCors();
       g_server.send(400, F("application/json"),
-                    F("{\"ok\":false,\"error\":\"bad_json\"}"));
+                    F("{\"ok\":false,\"error\":\"invalid_json\"}"));
       return;
     }
     ssid = doc["wifi_ssid"] | "";
@@ -241,8 +321,10 @@ void handleProvisionPost() {
 
   String error;
   if (!applyProvisioning(ssid, pass, deviceId, token, apiBase, error)) {
-    if (contentType.indexOf(F("application/json")) >= 0) {
-      g_server.send(409, F("application/json"),
+    if (wantJson) {
+      const int code = (error == "device_id_mismatch") ? 403 : 400;
+      sendCors();
+      g_server.send(code, F("application/json"),
                     String(F("{\"ok\":false,\"error\":\"")) + error + F("\"}"));
     } else {
       sendPortalPage(error);
@@ -250,14 +332,16 @@ void handleProvisionPost() {
     return;
   }
 
-  Serial.printf("[wifi] provisioned ssid=%s\n", ssid.c_str());
-  if (contentType.indexOf(F("application/json")) >= 0) {
-    g_server.send(200, F("application/json"), F("{\"ok\":true,\"restarting\":true}"));
+  Serial.printf("[wifi] provisioned ssid=%s — leaving SoftAP / restarting\n", ssid.c_str());
+  if (wantJson) {
+    sendCors();
+    g_server.send(200, F("application/json"),
+                  F("{\"ok\":true,\"joining_sta\":true,\"restarting\":true}"));
   } else {
     g_server.send(200, F("text/html; charset=utf-8"),
                   F("<html><body><h2>Saved. Restarting…</h2></body></html>"));
   }
-  delay(250);
+  delay(400);
   ESP.restart();
 }
 
@@ -268,30 +352,55 @@ void startSoftApPortal() {
   if (!nvs::getSerial(serial) || serial.length() == 0) {
     String deviceId;
     if (nvs::getDeviceId(deviceId) && deviceId.length() >= 4) {
-      serial = deviceId.substring(deviceId.length() - 4);
+      String compact = deviceId;
+      compact.replace("-", "");
+      serial = compact.substring(0, 4);
     } else {
-      serial = F("setup");
+      char buf[9];
+      snprintf(buf, sizeof(buf), "%04X", (unsigned)(ESP.getChipId() & 0xFFFF));
+      serial = buf;
     }
   }
-  const String ssid = softApSsid(serial);
+  g_apSsid = softApSsid(serial);
 
+  WiFi.persistent(false);
   WiFi.disconnect();
   WiFi.mode(WIFI_AP_STA);
   delay(50);
   WiFi.softAPConfig(IPAddress(192, 168, 4, 1), IPAddress(192, 168, 4, 1), IPAddress(255, 255, 255, 0));
-  WiFi.softAP(ssid.c_str());
+  WiFi.softAP(g_apSsid.c_str());
+  g_dns.setErrorReplyCode(DNSReplyCode::NoError);
   g_dns.start(53, "*", IPAddress(192, 168, 4, 1));
 
+  g_server.on("/", HTTP_OPTIONS, handleOptions);
   g_server.on("/", HTTP_GET, []() { sendPortalPage(); });
   g_server.on("/", HTTP_POST, handleProvisionPost);
+  g_server.on("/provision", HTTP_OPTIONS, handleOptions);
+  g_server.on("/provision", HTTP_POST, handleProvisionPost);
+  g_server.on("/status", HTTP_OPTIONS, handleOptions);
+  g_server.on("/status", HTTP_GET, handleStatus);
   g_server.on("/generate_204", HTTP_ANY, []() { sendPortalPage(); });
+  g_server.on("/gen_204", HTTP_ANY, []() { sendPortalPage(); });
   g_server.on("/hotspot-detect.html", HTTP_ANY, []() { sendPortalPage(); });
+  g_server.on("/ncsi.txt", HTTP_ANY, []() { sendPortalPage(); });
+  g_server.on("/connecttest.txt", HTTP_ANY, []() { sendPortalPage(); });
   g_server.on("/fwlink", HTTP_ANY, []() { sendPortalPage(); });
-  g_server.onNotFound([]() { sendPortalPage(); });
+  g_server.on("/fwlink/", HTTP_ANY, []() { sendPortalPage(); });
+  g_server.onNotFound([]() {
+    if (g_server.method() == HTTP_OPTIONS) {
+      handleOptions();
+      return;
+    }
+    if (g_server.method() == HTTP_POST) {
+      handleProvisionPost();
+      return;
+    }
+    sendPortalPage();
+  });
   g_server.begin();
   refreshScanResults();
   g_softApActive = true;
-  Serial.printf("[wifi] SoftAP portal started ssid=%s ip=%s\n", ssid.c_str(),
+  Serial.printf("[wifi] SoftAP portal started ssid=%s ip=%s\n", g_apSsid.c_str(),
                 WiFi.softAPIP().toString().c_str());
 }
 
@@ -325,16 +434,41 @@ void handleResetButton() {
   }
 }
 
+bool loadSsidPass(String& ssid, String& pass) {
+#if defined(LYNX_HAVE_SECRETS) && defined(LYNX_DEV_WIFI_SSID)
+  ssid = LYNX_DEV_WIFI_SSID;
+#if defined(LYNX_DEV_WIFI_PASS)
+  pass = LYNX_DEV_WIFI_PASS;
+#else
+  pass = "";
+#endif
+  return ssid.length() > 0;
+#else
+  if (!nvs::getWifiSsid(ssid) || ssid.length() == 0) {
+    return false;
+  }
+  nvs::getWifiPass(pass);
+  return true;
+#endif
+}
+
 }  // namespace
 
 bool begin() {
   pinMode(LYNX_FLASH_BUTTON_PIN, INPUT_PULLUP);
   pinMode(LYNX_STATUS_LED_PIN, OUTPUT);
   setStatusLed(false);
+  WiFi.persistent(false);
   WiFi.mode(WIFI_STA);
   WiFi.setAutoReconnect(true);
   g_started = true;
   return true;
+}
+
+bool hasStoredSsid() {
+  String ssid;
+  String pass;
+  return loadSsidPass(ssid, pass);
 }
 
 bool connectFromNvs(uint32_t timeoutMs) {
@@ -344,20 +478,15 @@ bool connectFromNvs(uint32_t timeoutMs) {
 
   String ssid;
   String pass;
-
-#if defined(LYNX_HAVE_SECRETS) && defined(LYNX_DEV_WIFI_SSID)
-  ssid = LYNX_DEV_WIFI_SSID;
-#if defined(LYNX_DEV_WIFI_PASS)
-  pass = LYNX_DEV_WIFI_PASS;
-#endif
-#else
-  if (!nvs::getWifiSsid(ssid) || ssid.length() == 0) {
+  if (!loadSsidPass(ssid, pass)) {
     Serial.println(F("[wifi] no SSID in NVS — SoftAP provision required"));
     startSoftApPortal();
     return false;
   }
-  nvs::getWifiPass(pass);
-#endif
+
+  if (WiFi.getMode() != WIFI_STA && WiFi.getMode() != WIFI_AP_STA) {
+    WiFi.mode(WIFI_STA);
+  }
 
   Serial.printf("[wifi] connecting to %s\n", ssid.c_str());
   WiFi.begin(ssid.c_str(), pass.c_str());
@@ -404,6 +533,7 @@ String softApSsid(const String& serialOrShortId) {
   if (suffix.length() > 4) {
     suffix = suffix.substring(suffix.length() - 4);
   }
+  suffix.toUpperCase();
   return String(F("Lynx-")) + suffix;
 }
 
