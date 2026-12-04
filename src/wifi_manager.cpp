@@ -58,7 +58,7 @@ bool connectFromNvs(uint32_t timeoutMs) {
     return true;
   }
 
-  Serial.println(F("[wifi] connect timeout / failed (stub continues offline)"));
+  Serial.println(F("[wifi] connect timeout / failed — continuing offline"));
   return false;
 }
 

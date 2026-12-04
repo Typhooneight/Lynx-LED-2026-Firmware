@@ -3,7 +3,8 @@
  * Flash-backed key/value store (ESP8266 stand-in for "NVS").
  * Keys match device-identity-contract.md §8.
  *
- * Scaffold: EEPROM layout stubs — no secrets committed; empty until SoftAP / USB provision.
+ * EEPROM layout for identity + last static state. No secrets committed;
+ * empty until SoftAP / USB / secrets.h provision.
  */
 
 #include <Arduino.h>

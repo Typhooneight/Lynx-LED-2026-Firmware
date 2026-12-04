@@ -5,14 +5,14 @@
  */
 
 #ifndef LYNX_FIRMWARE_VERSION
-#define LYNX_FIRMWARE_VERSION "0.1.0-scaffold"
+#define LYNX_FIRMWARE_VERSION "0.2.0-https"
 #endif
 
 #ifndef LYNX_HW_REVISION
 #define LYNX_HW_REVISION "esp8266-pwm-v1"
 #endif
 
-/** Default Ace Host API base (no trailing slash). Overridable via SoftAP / NVS. */
+/** Default Ace Host API base (no trailing slash, no /api suffix). Overridable via SoftAP / NVS / secrets.h. */
 #ifndef LYNX_DEFAULT_API_BASE
 #define LYNX_DEFAULT_API_BASE "https://www.typhooneight.com/lynx_led"
 #endif

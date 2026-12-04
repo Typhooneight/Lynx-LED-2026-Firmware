@@ -1,7 +1,7 @@
 #pragma once
 /**
- * STA Wi‑Fi stubs. SoftAP provision handoff is outlined but not fully implemented
- * in this scaffold (see device-identity-contract.md §7.2).
+ * STA Wi‑Fi. SoftAP provision handoff is outlined but not fully implemented
+ * yet (see device-identity-contract.md §7.2); use secrets.h for lab STA.
  */
 
 #include <Arduino.h>
