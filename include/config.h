@@ -5,7 +5,7 @@
  */
 
 #ifndef LYNX_FIRMWARE_VERSION
-#define LYNX_FIRMWARE_VERSION "0.4.0-colour-cycle"
+#define LYNX_FIRMWARE_VERSION "0.5.0-softap"
 #endif
 
 #ifndef LYNX_HW_REVISION

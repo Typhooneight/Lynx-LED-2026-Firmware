@@ -8,11 +8,11 @@ Live API health: `https://www.typhooneight.com/lynx_led/api/health`
 Contracts (project docs, not in this repo):
 
 - Architecture defaults (Ace Host PHP + MySQL; no Cloudflare / VPS / broker)
-- Device identity & SoftAP claim
+- Device identity & SoftAP claim (`§7.2` SoftAP handoff, `§8` NVS keys)
 - MQTT-style HTTP API (`/api/device/state|cmd|lwt`)
 - GitHub Releases OTA (`ota_nudge` + sha256)
 
-On-device **colour-cycle** (`set_colour_cycle`) matches App PR #9: RGB/RGBW groups, palette lerp, stops on preset recall; power-restore uses last **static** levels only. **NRF24** is pin defines + stub init only. SoftAP captive UI comes later.
+On-device **colour-cycle** (`set_colour_cycle`) matches App colour-cycle: RGB/RGBW groups, palette lerp, stops on preset recall; power-restore uses last **static** levels only. **NRF24** is pin defines + stub init only.
 
 ---
 
@@ -45,25 +45,95 @@ On-device **colour-cycle** (`set_colour_cycle`) matches App PR #9: RGB/RGBW grou
 |------|--------|
 | PCA9685 @ `0x40` | Init + set channel / all-off |
 | NRF24 | Pin map + stub init |
-| Wi‑Fi STA | Connect from NVS (or local `secrets.h`) |
-| NVS (EEPROM blob) | `serial`, `device_id`, `device_token`, Wi‑Fi, `api_base`, last static state |
-| Lighting | OFF + **12 presets** + **master** (0..100) + **fade**; RGB/RGBW **colour-cycle**; power-restore = last **static** levels (not mid-cycle) |
-| HTTPS device API | BearSSL/`WiFiClientSecure`: POST state (incl. `colour_groups`), GET cmd, POST cmd/ack, POST lwt |
-| Cmd ops | `set_levels`, `recall_preset`, `set_master`, `set_power`, `set_fade`, `ping`, `ota_nudge`, **`set_colour_cycle`** |
+| SoftAP provision | `Lynx-{last4}` AP + `http://192.168.4.1/` JSON POST / captive HTML |
+| Wi‑Fi STA | Connect from NVS after SoftAP (or local `secrets.h`) |
+| NVS (EEPROM blob) | `serial`, `device_id`, `device_token`, `claim_secret` (erased on provision), Wi‑Fi, `api_base`, last static state |
+| Lighting | OFF + **12 presets** + **master** (0..100) + **fade**; RGB/RGBW **colour-cycle**; power-restore = last **static** levels |
+| HTTPS device API | BearSSL/`WiFiClientSecure`: POST state, GET cmd, POST cmd/ack, POST lwt |
+| Cmd ops | `set_levels`, `recall_preset`, `set_master`, `set_power`, `set_fade`, `ping`, `ota_nudge`, `set_colour_cycle` |
 | OTA | HTTPS pull of GitHub Release `.bin` (or `manifest.json`), **sha256 verify**, ESP8266 `Updater` flash |
 | Secrets | `include/secrets.example.h` only; `secrets.h` gitignored |
 
-Default `api_base`: `https://www.typhooneight.com/lynx_led` (routes are `{api_base}/api/device/...`).
+Default `api_base`: `https://www.typhooneight.com/lynx_led`.
 
-TLS: BearSSL with `setInsecure()` for v1 (ESP8266 RAM; Ace Host + GitHub CDN). Fingerprint / CertStore can replace this later.
+TLS: BearSSL with `setInsecure()` for v1 (ESP8266 RAM). Fingerprint / CertStore can replace this later.
+
+---
+
+## SoftAP Wi‑Fi provisioning (production)
+
+Matches **device-identity-contract.md §7.2**.
+
+### Boot behaviour
+
+| NVS state | Behaviour |
+|-----------|-----------|
+| No `wifi_ssid` (factory / USB flash) | SoftAP stays up until PWA/browser POSTs credentials |
+| Has SSID, STA OK | Normal HTTPS cmd/state loop |
+| Has SSID, STA fails | SoftAP re-opens for re-provision |
+
+### AP identity
+
+- SSID: `Lynx-{last 4 of serial}` (uppercase)
+- Fallback: first 4 hex of `device_id` (hyphens stripped), else chip id nibble
+- IP: **`192.168.4.1`** (open AP, captive DNS redirects)
+
+### HTTP API (PWA primary)
+
+```http
+POST http://192.168.4.1/
+Content-Type: application/json
+
+{
+  "wifi_ssid": "home-ssid",
+  "wifi_password": "…",
+  "device_id": "<uuid>",
+  "device_token": "<token from claim>",
+  "api_base": "https://www.typhooneight.com/lynx_led"
+}
+```
+
+Also accepted: `POST /provision`. CORS `*` for SoftAP origin hops.
+
+| Check | Result |
+|-------|--------|
+| `device_id` matches burned/NVS id | Required when NVS already has an id (`403 device_id_mismatch`) |
+| NVS `device_id` empty | Accepts and stores POST `device_id` |
+| Success | Stores Wi‑Fi + `device_token` + `api_base`, **erases `claim_secret`**, leaves SoftAP, joins STA, **POST `/api/device/state`** with `online: true` |
+
+`GET /` — captive-friendly HTML form (manual browser fallback).  
+`GET /status` — JSON `{ ap_ssid, serial, device_id, has_wifi, has_device_token, … }`.
+
+### How to test SoftAP
+
+1. Flash a board **without** `secrets.h` / without Wi‑Fi in NVS (or clear Wi‑Fi via factory-reset path).
+2. Serial monitor should print `[softap] starting AP ssid=Lynx-….`
+3. Join that AP from a phone/laptop; open `http://192.168.4.1/` (captive page may open automatically).
+4. After Ace Host **register + claim**, POST the claim JSON fields:
+
+```bash
+# From a host that can reach the SoftAP (connected to Lynx-XXXX):
+curl -sS -X POST http://192.168.4.1/ \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "wifi_ssid":"YOUR_HOME_SSID",
+    "wifi_password":"YOUR_HOME_PASS",
+    "device_id":"<uuid from claim>",
+    "device_token":"<token from claim>",
+    "api_base":"https://www.typhooneight.com/lynx_led"
+  }'
+```
+
+5. Expect `{ "ok": true, "joining_sta": true }`, then serial `[wifi] ok` and `[http] POST …/state`.
+6. Confirm Ace Host inventory shows the device online.
+
+PWA SoftAP handoff must use the **same JSON field names** as above.
 
 ---
 
 ## Flash from USB (first bring-up)
 
 ### 1. Provision identity on the server
-
-Use the Ace Host admin/API (or claim QR flow) so the device has a `device_id` + long-lived `device_token`:
 
 ```bash
 BASE=https://www.typhooneight.com/lynx_led/api
@@ -72,36 +142,12 @@ BASE=https://www.typhooneight.com/lynx_led/api
 curl -sS -X POST "$BASE/admin/devices/register" \
   -H "Authorization: Bearer <SESSION>" -H 'Content-Type: application/json' \
   -d '{"serial":"LYNX-YOUR01","hw_revision":"esp8266-pwm-v1"}'
-
-curl -sS -X POST "$BASE/admin/devices/<DEVICE_ID>/issue-token" \
-  -H "Authorization: Bearer <SESSION>" -H 'Content-Type: application/json' -d '{}'
 ```
 
-Production path for homeowners: USB register → claim QR → SoftAP handoff of Wi‑Fi + token (SoftAP UI not in this build — use `secrets.h` for lab boards).
+Homeowner path: claim QR → SoftAP POST of Wi‑Fi + `device_token` (above).  
+Lab shortcut: admin **issue-token** + `secrets.h` (skips SoftAP).
 
-### 2. Local secrets (never commit)
-
-```bash
-cp include/secrets.example.h include/secrets.h
-```
-
-Edit `include/secrets.h`:
-
-```c
-#define LYNX_DEV_WIFI_SSID "your-ssid"
-#define LYNX_DEV_WIFI_PASS "your-password"
-#define LYNX_DEV_DEVICE_ID "uuid-from-register"
-#define LYNX_DEV_DEVICE_TOKEN "token-from-issue-token-or-claim"
-#define LYNX_DEV_API_BASE "https://www.typhooneight.com/lynx_led"
-```
-
-In `platformio.ini`, uncomment:
-
-```ini
--D LYNX_HAVE_SECRETS
-```
-
-### 3. Build, flash, monitor
+### 2. Build, flash, monitor (SoftAP path — no secrets)
 
 ```bash
 pio run -e nodemcuv2
@@ -109,95 +155,60 @@ pio run -e nodemcuv2 -t upload
 pio device monitor -b 115200
 ```
 
-Serial should show Wi‑Fi OK, then `[http] POST …/api/device/state` → `200`/`204`, and periodic cmd polls / heartbeats. State includes `firmware_version` (currently `0.3.0-ota`).
+Optional: burn `provisioning_blob` (`device_id`, `claim_secret`, `api_base`, `serial`) into NVS from the flash station so SoftAP validates `device_id` and the AP SSID uses the sticker serial.
 
-### 4. Smoke a lighting command
+### 3. Local secrets (lab only — never commit)
 
 ```bash
-curl -sS -X POST "$BASE/admin/devices/<DEVICE_ID>/commands" \
-  -H "Authorization: Bearer <SESSION>" -H 'Content-Type: application/json' \
-  -d '{"op":"set_master","payload":{"master":60},"ttl_ms":120000}'
+cp include/secrets.example.h include/secrets.h
+# edit LYNX_DEV_* …
+# uncomment -D LYNX_HAVE_SECRETS in platformio.ini
 ```
 
 ---
 
 ## OTA (GitHub Releases + Ace Host)
 
-Trust model (v1): **HTTPS + sha256**. No device-held GitHub token (public releases). No ed25519 signing yet.
+Trust model (v1): **HTTPS + sha256**. No device-held GitHub token.
 
 ### Release packaging
 
-Tag a version (or run locally):
-
 ```bash
-./scripts/package-release.sh 0.3.1
-# → dist/lynx-led-esp8266-v0.3.1.bin
-# → dist/manifest.json   { version, sha256, url, min_hw }
+./scripts/package-release.sh 0.5.0
+# → dist/lynx-led-esp8266-v0.5.0.bin
+# → dist/manifest.json
 ```
 
 Pushing a `v*` tag runs `.github/workflows/release-firmware.yml`, which builds with PlatformIO and attaches both assets to the GitHub Release.
 
-Example `manifest.json`:
+### Ace Host Admin → OTA / USB flash
 
-```json
-{
-  "version": "0.3.1",
-  "sha256": "0123…abcd",
-  "url": "https://github.com/Typhooneight/Lynx-LED-2026-Firmware/releases/download/v0.3.1/lynx-led-esp8266-v0.3.1.bin",
-  "min_hw": "esp8266-pwm-v1"
-}
-```
+1. Admin → OTA: pin fleet target to the Release `manifest.json` URL.
+2. Admin Web Serial USB flash can also pull the Release `.bin`.
 
-### Ace Host Admin → OTA
-
-1. Open Ace Host **Admin → OTA** (`/lynx_led/admin/ota`) or `POST /lynx_led/api/admin/ota/targets`.
-2. Pin fleet / device target to the Release `manifest.json` URL (or paste version / bin URL / sha256).
-3. PHP stores `ota_targets` and enqueues `ota_nudge` with `{ version, url, sha256, min_hw? }`.
-
-### Device behaviour (`ota_nudge`)
-
-1. Skip → ack `ignored` if already on `version`, or `min_hw` ≠ local `LYNX_HW_REVISION`.
-2. If `url` ends with `manifest.json`, HTTPS GET the manifest and use its `url` / `sha256` / `version` / `min_hw`.
-3. HTTPS GET the `.bin` (follows GitHub CDN redirects).
-4. Stream into the ESP8266 OTA flash slot while computing **BearSSL SHA-256**.
-5. On digest mismatch → discard staged image, ack `error` (`sha256_mismatch`), **do not** reboot.
-6. On match → commit updater, ack `ok`, POST lwt `reboot`, `ESP.restart()`.
-7. After boot, `POST /api/device/state` reports the new `firmware_version`.
-
-Lab nudge without Admin UI:
-
-```bash
-curl -sS -X POST "$BASE/admin/devices/<DEVICE_ID>/commands" \
-  -H "Authorization: Bearer <SESSION>" -H 'Content-Type: application/json' \
-  -d '{
-    "op":"ota_nudge",
-    "payload":{
-      "version":"0.3.1",
-      "url":"https://github.com/Typhooneight/Lynx-LED-2026-Firmware/releases/download/v0.3.1/lynx-led-esp8266-v0.3.1.bin",
-      "sha256":"<hex from manifest.json>",
-      "min_hw":"esp8266-pwm-v1"
-    },
-    "ttl_ms":600000
-  }'
-```
+Device `ota_nudge`: HTTPS GET → sha256 → flash → ack → reboot → `state` reports new `firmware_version`.
 
 ---
 
 ## Firmware call loop
 
 ```
+no wifi_ssid
+  → SoftAP Lynx-**** @ 192.168.4.1
+  → POST JSON { wifi_ssid, wifi_password, device_id, device_token, api_base }
+  → NVS store; erase claim_secret; leave SoftAP
+
 STA up + device_token
   → POST /api/device/state  (online: true, firmware_version)
   loop:
       GET  /api/device/cmd?wait_ms=0
       if commands: apply → POST /api/device/cmd/ack → POST state
-         (ota_nudge: pull → sha256 → flash → ack → reboot)
       else every ~30s: POST state { heartbeat: true }
   graceful stop:
       POST /api/device/lwt { online: false }
 ```
 
-Auth: `Authorization: Bearer <device_token>` + `X-Device-Id: <uuid>` (+ `X-Device-Token` fallback).
+Auth: `Authorization: Bearer <device_token>` + `X-Device-Id: <uuid>`.
 
 ---
 
@@ -205,20 +216,18 @@ Auth: `Authorization: Bearer <device_token>` + `X-Device-Id: <uuid>` (+ `X-Devic
 
 ```
 platformio.ini
-include/          pins, config, module headers, secrets.example.h, ota_update.h
-src/              main, pwm, nrf24 stub, nvs, wifi, lighting, https client, ota
+include/          pins, config, softap_provision, secrets.example.h, …
+src/              main, softap_provision, wifi, nvs, https client, ota, pwm, nrf24 stub
 scripts/          package-release.sh
 .github/workflows release-firmware.yml (tag → Release assets)
 ```
 
 ---
 
-## Non-goals (this PR)
+## Non-goals
 
 - MQTT broker client
 - NRF24 remote protocol
-- SoftAP captive portal UI
 - ed25519 signed images / private-repo download tokens on device
-- Dual-slot A/B rollback UI beyond ESP8266 updater defaults
 - Committing Wi‑Fi passwords or device tokens
 - Full TLS trust store / cert pinning
