@@ -144,6 +144,11 @@ bool fetchManifest(const String& manifestUrl, String& version, String& binUrl, S
 /**
  * Stream HTTPS .bin into the inactive OTA slot while hashing.
  * Only commits (Update.end(true)) when sha256 matches.
+ *
+ * GitHub Releases return 302 → release-assets.githubusercontent.com. After that
+ * hop, ESP8266HTTPClient often reports !connected() before the body is readable;
+ * the old `while (connected || available)` loop exited immediately → empty_image.
+ * Read until Content-Length (or timeout), not until connected() goes false.
  */
 const char* downloadVerifyFlash(const String& binUrl, const uint8_t expected[kSha256BinLen]) {
   resetTls();
@@ -151,8 +156,9 @@ const char* downloadVerifyFlash(const String& binUrl, const uint8_t expected[kSh
   HTTPClient http;
   http.setTimeout(kHttpTimeoutMs);
   http.setReuse(false);
-  http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
-  http.setRedirectLimit(5);
+  // FORCE: GitHub CDN redirect must be followed even across hosts.
+  http.setFollowRedirects(HTTPC_FORCE_FOLLOW_REDIRECTS);
+  http.setRedirectLimit(8);
 
   if (!http.begin(g_otaTls, binUrl)) {
     return "begin_failed";
@@ -188,8 +194,8 @@ const char* downloadVerifyFlash(const String& binUrl, const uint8_t expected[kSh
     knownLength = true;
   }
 
-  Serial.printf("[ota] downloading %s (len=%d free=%u)\n", binUrl.c_str(), contentLength,
-                (unsigned)freeSpace);
+  Serial.printf("[ota] downloading len=%d free=%u connected=%d avail=%d\n", contentLength,
+                (unsigned)freeSpace, http.connected() ? 1 : 0, stream.available());
 
   if (!Update.begin(updateSize)) {
     Serial.printf("[ota] Update.begin failed err=%u\n", (unsigned)Update.getError());
@@ -204,32 +210,41 @@ const char* downloadVerifyFlash(const String& binUrl, const uint8_t expected[kSh
   uint8_t buf[kStreamChunk];
   size_t written = 0;
   const uint32_t started = millis();
+  uint32_t lastProgressMs = started;
 
-  while (http.connected() || stream.available()) {
-    const size_t avail = stream.available();
-    if (!avail) {
-      delay(1);
-      if (millis() - started > kHttpTimeoutMs && written == 0) {
+  while (true) {
+    if (knownLength && written >= updateSize) {
+      break;
+    }
+
+    size_t avail = stream.available();
+    if (avail == 0) {
+      // Wait for first/next bytes — do not treat !connected as EOF when length known
+      // and we still need data (common after GitHub CDN redirect).
+      if (millis() - started > kHttpTimeoutMs) {
+        Serial.printf("[ota] stream timeout written=%u\n", (unsigned)written);
         Update.end(false);
         http.end();
         g_otaTls.stop();
-        return "timeout";
+        return written == 0 ? "timeout" : "timeout_partial";
       }
-      // Known length: stop when complete.
-      if (contentLength > 0 && (int)written >= contentLength) {
+      if (!knownLength && !http.connected() && !stream.available()) {
         break;
       }
-      // Unknown length: exit when server closed and buffer drained.
-      if (contentLength < 0 && !http.connected() && !stream.available()) {
-        break;
-      }
+      delay(1);
+      yield();
       continue;
     }
 
+    const size_t need =
+        knownLength ? (updateSize - written) : kStreamChunk;
     const size_t toRead = avail > kStreamChunk ? kStreamChunk : avail;
-    const int n = stream.readBytes(buf, toRead);
+    const size_t nWant = toRead > need ? need : toRead;
+    const int n = stream.readBytes(buf, nWant);
     if (n <= 0) {
-      break;
+      delay(1);
+      yield();
+      continue;
     }
 
     br_sha256_update(&shaCtx, buf, (size_t)n);
@@ -242,6 +257,12 @@ const char* downloadVerifyFlash(const String& binUrl, const uint8_t expected[kSh
       return "flash_write";
     }
     written += (size_t)n;
+
+    if (millis() - lastProgressMs >= 2000) {
+      lastProgressMs = millis();
+      Serial.printf("[ota] progress %u/%u\n", (unsigned)written,
+                    knownLength ? (unsigned)updateSize : 0);
+    }
     yield();
   }
 
@@ -249,11 +270,13 @@ const char* downloadVerifyFlash(const String& binUrl, const uint8_t expected[kSh
   g_otaTls.stop();
 
   if (written == 0) {
+    Serial.println(F("[ota] empty_image (no bytes after GET 200)"));
     Update.end(false);
     return "empty_image";
   }
-  if (knownLength && (int)written != contentLength) {
-    Serial.printf("[ota] size mismatch got=%u expect=%d\n", (unsigned)written, contentLength);
+  if (knownLength && written != updateSize) {
+    Serial.printf("[ota] size mismatch got=%u expect=%u\n", (unsigned)written,
+                  (unsigned)updateSize);
     Update.end(false);
     return "size_mismatch";
   }
@@ -344,6 +367,7 @@ Outcome handleNudge(const String& payloadJson) {
   Serial.printf("[ota] nudge → version=%s url=%s\n", version.c_str(), url.c_str());
   const char* err = downloadVerifyFlash(url, expected);
   if (err) {
+    Serial.printf("[ota] failed error=%s\n", err);
     out.result = Result::Error;
     out.error = err;
     return out;

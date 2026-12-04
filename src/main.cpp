@@ -121,6 +121,7 @@ void applyCommand(const lynx::http_api::CmdResult& cmd) {
       return;
     }
     if (ota.result == lynx::ota::Result::Error) {
+      Serial.printf("[ota] ack error=%s\n", ota.error ? ota.error : "?");
       lynx::http_api::postCmdAck(cmd.commandId, "error", ota.error);
       return;
     }
