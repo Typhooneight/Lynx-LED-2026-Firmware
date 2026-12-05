@@ -51,10 +51,10 @@ On-device **colour-cycle** (`set_colour_cycle`) matches App colour-cycle: RGB/RG
 |------|--------|
 | PCA9685 @ `0x40` | Init + set channel / all-off |
 | NRF24 | Pin map + stub init |
-| SoftAP provision | `Lynx-{last4}` AP + `http://192.168.4.1/` JSON POST / captive HTML + SSID scan |
+| SoftAP provision | `Lynx-{last4}` AP + captive HTML / JSON — **Wi‑Fi SSID+password only** (no token) |
 | Wi‑Fi reset | FLASH ≥4s clears STA creds and restarts into SoftAP |
 | Wi‑Fi STA | Connect from NVS after SoftAP (or local `secrets.h`) |
-| NVS (EEPROM blob) | `serial`, `device_id`, `device_token`, `claim_secret` (erased on provision), Wi‑Fi, `api_base`, last static state |
+| NVS (EEPROM blob) | `serial`, `device_id`, `device_token`, `claim_secret`, Wi‑Fi, `api_base`, last static state |
 | Lighting | OFF + **12 presets** + **master** (0..100) + **fade**; RGB/RGBW **colour-cycle**; power-restore = last **static** levels |
 | HTTPS device API | BearSSL/`WiFiClientSecure`: POST state, GET cmd, POST cmd/ack, POST lwt |
 | Cmd ops | `set_levels`, `recall_preset`, `set_master`, `set_power`, `set_fade`, `ping`, `ota_nudge`, `set_colour_cycle` |
@@ -69,7 +69,7 @@ TLS: BearSSL with `setInsecure()` for v1 (ESP8266 RAM). Fingerprint / CertStore 
 
 ## SoftAP Wi‑Fi provisioning (production)
 
-Matches **device-identity-contract.md §7.2**.
+SoftAP gets the device onto home Wi‑Fi. Claim/token binding is a separate later step (not the captive form).
 
 ### Boot behaviour
 
@@ -86,7 +86,9 @@ Matches **device-identity-contract.md §7.2**.
 - IP: **`192.168.4.1`** (open AP, captive DNS redirects)
 - Captive HTML scans nearby SSIDs for manual fallback
 
-### HTTP API (PWA primary)
+### HTTP API (captive / PWA)
+
+Wi‑Fi setup needs **only** SSID + password. No device token or claim key — the homeowner does not have one at this step.
 
 ```http
 POST http://192.168.4.1/
@@ -94,23 +96,22 @@ Content-Type: application/json
 
 {
   "wifi_ssid": "home-ssid",
-  "wifi_password": "…",
-  "device_id": "<uuid>",
-  "device_token": "<token from claim>",
-  "api_base": "https://www.typhooneight.com/lynx_led"
+  "wifi_password": "…"
 }
 ```
 
-Also accepted: `POST /provision`. CORS `*` for SoftAP origin hops.
+Also accepted: `POST /provision`. CORS `*` for SoftAP origin hops.  
+Optional extras (ignored if absent): `device_id`, `device_token`, `api_base` — stored only when provided (e.g. later PWA claim handoff).
 
 | Check | Result |
 |-------|--------|
-| `device_id` matches burned/NVS id | Required when NVS already has an id (`403 device_id_mismatch`) |
-| NVS `device_id` empty | Accepts and stores POST `device_id` |
-| Form-only submit | Uses NVS `device_id` / `device_token` (no manual ID/token fields) |
-| Success | Stores Wi‑Fi + `device_token` + `api_base`, **erases `claim_secret`**, restarts → STA → **POST `/api/device/state`** with `online: true` |
+| `wifi_ssid` | **Required** |
+| `device_token` / claim key | **Not required** for captive portal |
+| `device_id` matches burned/NVS id | Only enforced when POST includes `device_id` and NVS already has one (`403 device_id_mismatch`) |
+| Form submit | SSID + Wi‑Fi password only |
+| Success | Stores Wi‑Fi (+ optional identity), restarts → STA |
 
-`GET /` — captive-friendly HTML form (SSID picker).  
+`GET /` — captive HTML (SSID picker + Wi‑Fi password).  
 `GET /status` — JSON `{ ap_ssid, serial, device_id, has_wifi, has_device_token, … }`.
 
 ### How to test SoftAP
@@ -118,25 +119,17 @@ Also accepted: `POST /provision`. CORS `*` for SoftAP origin hops.
 1. Flash a board **without** `secrets.h` / without Wi‑Fi in NVS (or hold FLASH ≥4s to clear Wi‑Fi).
 2. Serial monitor should print `[wifi] SoftAP portal started ssid=Lynx-….`
 3. Join that AP; open `http://192.168.4.1/` (captive page may open automatically).
-4. After Ace Host **register + claim**, POST the claim JSON fields:
+4. Pick home SSID, enter Wi‑Fi password, Save — or POST JSON:
 
 ```bash
 # From a host connected to Lynx-XXXX:
 curl -sS -X POST http://192.168.4.1/ \
   -H 'Content-Type: application/json' \
-  -d '{
-    "wifi_ssid":"YOUR_HOME_SSID",
-    "wifi_password":"YOUR_HOME_PASS",
-    "device_id":"<uuid from claim>",
-    "device_token":"<token from claim>",
-    "api_base":"https://www.typhooneight.com/lynx_led"
-  }'
+  -d '{"wifi_ssid":"YOUR_HOME_SSID","wifi_password":"YOUR_HOME_PASS"}'
 ```
 
-5. Expect `{ "ok": true, "joining_sta": true, "restarting": true }`, then serial `[wifi] ok` and `[http] POST …/state`.
-6. Confirm Ace Host inventory shows the device online.
-
-PWA SoftAP handoff must use the **same JSON field names** as above.
+5. Expect `{ "ok": true, "joining_sta": true, "restarting": true }`, then serial `[wifi] ok`.
+6. Cloud auth / claim token is a **separate** later step (PWA or lab `secrets.h`); SoftAP only gets the device onto home Wi‑Fi.
 
 ---
 
@@ -152,7 +145,7 @@ curl -sS -X POST "$BASE/admin/devices/register" \
   -d '{"serial":"LYNX-YOUR01","hw_revision":"esp8266-pwm-v1"}'
 ```
 
-Homeowner path: claim QR → SoftAP POST of Wi‑Fi + `device_token` (above).  
+Homeowner path: SoftAP captive form → home Wi‑Fi only; claim/token is a later step.  
 Lab shortcut: admin **issue-token** + `secrets.h` (skips SoftAP).
 
 ### 2. Build, flash, monitor (SoftAP path — no secrets)
@@ -195,10 +188,10 @@ Admin → OTA / Web Serial USB flash can pull the Release `.bin` + `manifest.jso
 ```
 no wifi_ssid (or FLASH reset)
   → SoftAP Lynx-**** @ 192.168.4.1
-  → POST JSON { wifi_ssid, wifi_password, device_id, device_token, api_base }
-  → NVS store; erase claim_secret; restart
+  → POST / form { wifi_ssid, wifi_password } only — no token/key
+  → NVS store Wi‑Fi; restart → STA
 
-STA up + device_token
+STA up + device_token (from later claim / lab secrets)
   → POST /api/device/state  (online: true, firmware_version)
   loop:
       GET  /api/device/cmd?wait_ms=0

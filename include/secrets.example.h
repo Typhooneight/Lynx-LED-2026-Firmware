@@ -7,10 +7,10 @@
  * Lab boards may skip SoftAP by defining Wi‑Fi + token here.
  *
  * Production / SoftAP checklist (no secrets.h required):
- *   1. Flash firmware; optional burn serial/device_id/claim_secret into NVS
+ *   1. Flash firmware; optional burn serial/device_id into NVS
  *   2. Device opens SoftAP Lynx-{last4 serial} @ http://192.168.4.1/
- *   3. Claim QR on PWA → PWA POSTs JSON to SoftAP (or use captive HTML form)
- *   4. Device stores Wi‑Fi + device_token + api_base, joins STA, POSTs state
+ *   3. Captive form / JSON: wifi_ssid + wifi_password only (no token/key)
+ *   4. Device stores Wi‑Fi, joins STA; claim/token comes later
  *
  * Lab secrets.h checklist:
  *   1. Admin register → claim / issue-token
@@ -19,8 +19,8 @@
  *   4. Enable -D LYNX_HAVE_SECRETS in platformio.ini
  *   5. pio run -e nodemcuv2 -t upload && pio device monitor -b 115200
  *
- * SoftAP POST JSON (same fields as PWA):
- *   { "wifi_ssid","wifi_password","device_id","device_token","api_base" }
+ * SoftAP POST JSON (Wi‑Fi required; identity optional):
+ *   { "wifi_ssid","wifi_password" }
  *
  * api_base must be the app root (no trailing slash), NOT .../api:
  *   https://www.typhooneight.com/lynx_led

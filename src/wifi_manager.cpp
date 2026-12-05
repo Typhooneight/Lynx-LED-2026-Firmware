@@ -196,18 +196,12 @@ void sendPortalPage(const String& note = "") {
   if (!nvs::getSerial(serial) || serial.length() == 0) {
     serial = F("Lynx");
   }
-  String deviceId;
-  String apiBase;
-  String token;
-  nvs::getDeviceId(deviceId);
-  nvs::getApiBase(apiBase);
-  nvs::getDeviceToken(token);
 
   String html;
-  html.reserve(3800);
+  html.reserve(2800);
   html += F("<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>");
   html += F("<title>Lynx Wi-Fi Setup</title><style>body{font-family:system-ui;margin:1rem;background:#0f1512;color:#e8efe8}main{max-width:620px;margin:0 auto}label{display:block;margin:.8rem 0 .25rem}input,select,button{width:100%;padding:.7rem;border-radius:8px;border:1px solid #3a4a40;background:#162019;color:#e8efe8}button{margin-top:1rem;background:#77e1a8;color:#03110a;font-weight:700;border:none}small,code{color:#b8c8bc}.note{padding:.6rem .8rem;border:1px dashed #3a4a40;border-radius:8px;margin:.7rem 0}</style></head><body><main>");
-  html += F("<h1>Lynx Wi-Fi setup</h1><p>Connect this device to your home Wi-Fi. Primary path is the Lynx PWA JSON POST; this page is a manual fallback.</p>");
+  html += F("<h1>Lynx Wi-Fi setup</h1><p>Pick your home network and enter its password. No account key is needed here.</p>");
   if (note.length() > 0) {
     html += F("<p class='note'>");
     html += htmlEscape(note);
@@ -217,15 +211,9 @@ void sendPortalPage(const String& note = "") {
   html += F("<select id='wifi_ssid' name='wifi_ssid' required><option value=''>Select network…</option>");
   html += ssidOptionsHtml();
   html += F("</select><label for='wifi_password'>Wi-Fi password</label><input id='wifi_password' name='wifi_password' type='password' autocomplete='current-password'/>");
-  html += F("<button type='submit'>Save & restart</button></form>");
-  html += F("<p class='note'><strong>No manual device ID/token entry required on this form.</strong><br/>");
-  html += F("PWA may POST JSON with wifi_ssid, wifi_password, device_id, device_token, api_base.<br/>");
-  html += F("device_id: <code>");
-  html += htmlEscape(deviceId);
-  html += F("</code><br/>api_base: <code>");
-  html += htmlEscape(apiBase);
-  html += F("</code><br/>token: <code>");
-  html += (token.length() > 0 ? F("present") : F("missing"));
+  html += F("<button type='submit'>Save &amp; restart</button></form>");
+  html += F("<p class='note'>Device: <code>");
+  html += htmlEscape(serial);
   html += F("</code></p></main></body></html>");
   sendCors();
   g_server.send(200, F("text/html; charset=utf-8"), html);
@@ -238,21 +226,14 @@ bool applyProvisioning(const String& ssid, const String& pass, const String& dev
     return false;
   }
 
+  // Captive portal is Wi‑Fi only — no device token/key required (user does not have
+  // one yet). Optional identity fields from a later PWA POST are still accepted.
   String burnedId;
   const bool hasBurned = nvs::getDeviceId(burnedId) && burnedId.length() > 0;
 
   String deviceId = deviceIdMaybe;
-  if (deviceId.length() == 0) {
-    deviceId = burnedId;
-  } else if (hasBurned && !idsEqual(burnedId, deviceId)) {
+  if (deviceId.length() > 0 && hasBurned && !idsEqual(burnedId, deviceId)) {
     error = F("device_id_mismatch");
-    return false;
-  }
-
-  String token = tokenMaybe;
-  if (token.length() == 0) nvs::getDeviceToken(token);
-  if (deviceId.length() == 0 || token.length() == 0) {
-    error = F("device_id_or_token_missing");
     return false;
   }
 
@@ -271,13 +252,16 @@ bool applyProvisioning(const String& ssid, const String& pass, const String& dev
   }
 
   nvs::setWifi(ssid, pass);
-  if (!hasBurned) {
+  nvs::setApiBase(base);
+
+  if (deviceId.length() > 0 && !hasBurned) {
     nvs::setDeviceId(deviceId);
   }
-  nvs::setDeviceToken(token);  // also erases claim_secret
-  nvs::clearClaimSecret();
-  nvs::setApiBase(base);
-  nvs::setOwnerBound(true);
+  if (tokenMaybe.length() > 0) {
+    nvs::setDeviceToken(tokenMaybe);  // also erases claim_secret
+    nvs::clearClaimSecret();
+    nvs::setOwnerBound(true);
+  }
   return true;
 }
 
