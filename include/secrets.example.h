@@ -23,12 +23,12 @@
  *   { "wifi_ssid","wifi_password" }
  *
  * api_base must be the app root (no trailing slash), NOT .../api:
- *   https://www.typhooneight.com/lynx_led
+ *   https://www.typhooneight.com/lynxdevices
  */
 
 // #define LYNX_DEV_WIFI_SSID "your-ssid"
 // #define LYNX_DEV_WIFI_PASS "your-password"
 // #define LYNX_DEV_DEVICE_ID "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 // #define LYNX_DEV_DEVICE_TOKEN "replace-with-provisioned-token"
-// #define LYNX_DEV_API_BASE "https://www.typhooneight.com/lynx_led"
+// #define LYNX_DEV_API_BASE "https://www.typhooneight.com/lynxdevices"
 // #define LYNX_DEV_SERIAL "LYNX-SMOKE01"

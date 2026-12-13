@@ -1,6 +1,6 @@
 #pragma once
 /**
- * HTTPS OTA pull for Ace Host `ota_nudge` cmds.
+ * HTTPS OTA pull for Ace Host `ota_nudge` cmds and Auto GitHub OTA check.
  *
  * Payload (mqtt-style-http-api.md):
  *   { "version", "url", "sha256", "min_hw"? }
@@ -19,7 +19,7 @@ namespace ota {
 
 enum class Result : uint8_t {
   OkReboot,      // image written; caller should ack then restart
-  Ignored,       // already current / hw mismatch / empty nudge
+  Ignored,       // already current / hw mismatch / empty nudge / hold
   Error,         // download / hash / flash failure
 };
 
@@ -33,6 +33,12 @@ struct Outcome {
  * Does not ack or reboot — caller acks, then ESP.restart() on OkReboot.
  */
 Outcome handleNudge(const String& payloadJson);
+
+/**
+ * Semver-ish compare of dotted numeric versions (e.g. "0.6.2" vs "0.7.0").
+ * Returns true when `remote` is strictly greater than `local`.
+ */
+bool isNewerVersion(const String& remote, const String& local);
 
 }  // namespace ota
 }  // namespace lynx

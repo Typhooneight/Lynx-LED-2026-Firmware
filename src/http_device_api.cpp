@@ -33,10 +33,12 @@ String apiBase() {
   while (base.endsWith("/")) {
     base.remove(base.length() - 1);
   }
-  // Accept accidental ".../lynx_led/api" in secrets — normalize to api_base.
+  // Accept accidental ".../lynxdevices/api" (or legacy .../lynx_led/api) in secrets.
   if (base.endsWith("/api")) {
     base.remove(base.length() - 4);
   }
+  // Path cutover: /lynx_led → /lynxdevices (Ace Host 308; ESP HTTPClient does not follow).
+  base.replace(F("/lynx_led"), F("/lynxdevices"));
   return base;
 }
 

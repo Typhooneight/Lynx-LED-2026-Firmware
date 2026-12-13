@@ -18,6 +18,7 @@
 #include "lighting_state.h"
 #include "nrf24_stub.h"
 #include "nvs_store.h"
+#include "ota_auto_check.h"
 #include "ota_update.h"
 #include "pwm_driver.h"
 #include "wifi_manager.h"
@@ -174,12 +175,13 @@ void setup() {
   g_wasConnected = online;
 
   lynx::http_api::begin();
+  lynx::ota_auto::begin();
   if (online) {
     lynx::http_api::postState(lynx::lighting::snapshot(), false);
     g_lastHeartbeatMs = millis();
   }
 
-  Serial.println(F("setup complete — MQTT-style HTTPS → Ace Host; NRF24 stub only"));
+  Serial.println(F("setup complete — MQTT-style HTTPS → Ace Host; Auto OTA; NRF24 stub only"));
 }
 
 void loop() {
@@ -213,6 +215,17 @@ void loop() {
     if (now - g_lastHeartbeatMs >= LYNX_HEARTBEAT_MS) {
       g_lastHeartbeatMs = now;
       lynx::http_api::postState(lynx::lighting::snapshot(), true);
+    }
+
+    // Rate-limited Auto GitHub OTA (SoftAP/offline skipped inside). Prefer Ace Host
+    // pin/hold/force when available; else latest release for this product repo.
+    const lynx::ota::Outcome autoOta = lynx::ota_auto::loopTick();
+    if (autoOta.result == lynx::ota::Result::OkReboot) {
+      lynx::http_api::postState(lynx::lighting::snapshot(), false);
+      lynx::http_api::postLwt("reboot");
+      delay(250);
+      Serial.println(F("[ota-auto] reboot into new firmware"));
+      ESP.restart();
     }
   }
 
