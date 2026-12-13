@@ -3,7 +3,7 @@
  * MQTT-style HTTPS client for Ace Host (not a broker).
  * Logical topics lynx/{device_id}/state|cmd|lwt → HTTPS paths under api_base.
  *
- * Paths (relative to api_base, e.g. https://www.typhooneight.com/lynx_led):
+ * Paths (relative to api_base, e.g. https://www.typhooneight.com/lynxdevices):
  *   POST /api/device/state
  *   GET  /api/device/cmd?wait_ms=&limit=
  *   POST /api/device/cmd/ack

@@ -86,9 +86,9 @@ bool fetchHttpsBody(const String& url, String& bodyOut, int& httpCode) {
   HTTPClient http;
   http.setTimeout(kHttpTimeoutMs);
   http.setReuse(false);
-  // GitHub Releases CDN redirects — required for public assets.
-  http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
-  http.setRedirectLimit(5);
+  // GitHub Releases CDN + latest/download hops — follow across hosts.
+  http.setFollowRedirects(HTTPC_FORCE_FOLLOW_REDIRECTS);
+  http.setRedirectLimit(8);
 
   if (!http.begin(g_otaTls, url)) {
     Serial.printf("[ota] begin failed url=%s\n", url.c_str());
@@ -301,6 +301,45 @@ const char* downloadVerifyFlash(const String& binUrl, const uint8_t expected[kSh
 }
 
 }  // namespace
+
+bool isNewerVersion(const String& remote, const String& local) {
+  auto nextPart = [](const String& s, int& idx) -> long {
+    while (idx < (int)s.length() && (s.charAt(idx) == 'v' || s.charAt(idx) == 'V' ||
+                                     s.charAt(idx) == ' ' || s.charAt(idx) == '.')) {
+      ++idx;
+    }
+    if (idx >= (int)s.length()) {
+      return 0;
+    }
+    long n = 0;
+    bool any = false;
+    while (idx < (int)s.length()) {
+      const char c = s.charAt(idx);
+      if (c < '0' || c > '9') {
+        break;
+      }
+      any = true;
+      n = n * 10 + (c - '0');
+      ++idx;
+    }
+    (void)any;
+    return n;
+  };
+
+  int ri = 0;
+  int li = 0;
+  for (int part = 0; part < 4; ++part) {
+    const long rv = nextPart(remote, ri);
+    const long lv = nextPart(local, li);
+    if (rv > lv) {
+      return true;
+    }
+    if (rv < lv) {
+      return false;
+    }
+  }
+  return false;
+}
 
 Outcome handleNudge(const String& payloadJson) {
   Outcome out{Result::Error, "bad_payload"};

@@ -1,9 +1,9 @@
 # Lynx LED 2026 — ESP8266 Firmware
 
 16-channel LED dimmer firmware for **ESP8266** (PlatformIO / Arduino).  
-Talks to the Ace Host app at `https://www.typhooneight.com/lynx_led` using **MQTT-style HTTPS** (poll `cmd` / POST `state`) — **not** an MQTT broker.
+Talks to the Ace Host app at `https://www.typhooneight.com/lynxdevices` using **MQTT-style HTTPS** (poll `cmd` / POST `state`) — **not** an MQTT broker.
 
-Live API health: `https://www.typhooneight.com/lynx_led/api/health`
+Live API health: `https://www.typhooneight.com/lynxdevices/api/health`
 
 Contracts (project docs, not in this repo):
 
@@ -59,9 +59,10 @@ On-device **colour-cycle** (`set_colour_cycle`) matches App colour-cycle: RGB/RG
 | HTTPS device API | BearSSL/`WiFiClientSecure`: POST state, GET cmd, POST cmd/ack, POST lwt |
 | Cmd ops | `set_levels`, `recall_preset`, `set_master`, `set_power`, `set_fade`, `ping`, `ota_nudge`, `set_colour_cycle` |
 | OTA | HTTPS pull of GitHub Release `.bin` (or `manifest.json`), **sha256 verify**, ESP8266 `Updater` flash |
+| Auto OTA | Rate-limited poll of Ace Host `GET /api/device/ota/check` (pin/hold/force) or this product’s GitHub `releases/latest` manifest; SoftAP/offline skipped |
 | Secrets | `include/secrets.example.h` only; `secrets.h` gitignored |
 
-Default `api_base`: `https://www.typhooneight.com/lynx_led`.
+Default `api_base`: `https://www.typhooneight.com/lynxdevices`.
 
 TLS: BearSSL with `setInsecure()` for v1 (ESP8266 RAM). Fingerprint / CertStore can replace this later.
 
@@ -138,7 +139,7 @@ curl -sS -X POST http://192.168.4.1/ \
 ### 1. Provision identity on the server
 
 ```bash
-BASE=https://www.typhooneight.com/lynx_led/api
+BASE=https://www.typhooneight.com/lynxdevices/api
 
 curl -sS -X POST "$BASE/admin/devices/register" \
   -H "Authorization: Bearer <SESSION>" -H 'Content-Type: application/json' \
@@ -173,13 +174,23 @@ cp include/secrets.example.h include/secrets.h
 Trust model (v1): **HTTPS + sha256**. No device-held GitHub token.
 
 ```bash
-./scripts/package-release.sh 0.6.0
-# → dist/lynx-led-esp8266-v0.6.0.bin + dist/manifest.json
+./scripts/package-release.sh 0.7.0
+# → dist/lynx-led-esp8266-v0.7.0.bin + dist/manifest.json
 ```
 
 Pushing a `v*` tag runs `.github/workflows/release-firmware.yml`.
 
 Admin → OTA / Web Serial USB flash can pull the Release `.bin` + `manifest.json`.
+
+### Auto GitHub OTA check
+
+While STA is connected (never during SoftAP / offline), the device rate-limits an auto check (~2 min after join, then ~6 h / Ace Host `check_after_s`):
+
+1. **Ace Host** `GET /api/device/ota/check` (device Bearer + `X-Device-Id`) when present — honors **hold**, **pin/force** target, or a mediated auto target.
+2. Else **GitHub** `…/releases/latest/download/manifest.json` for `Typhooneight/Lynx-LED-2026-Firmware`.
+3. If the selected version is applicable, reuses the same HTTPS + sha256 flash path as `ota_nudge`.
+
+Admin pin/hold/force remains coordinated with Ace Host (`/lynxdevices` Admin → OTA). Manual `ota_nudge` cmds still work.
 
 ---
 
@@ -197,11 +208,14 @@ STA up + device_token (from later claim / lab secrets)
       GET  /api/device/cmd?wait_ms=0
       if commands: apply → POST /api/device/cmd/ack → POST state
       else every ~30s: POST state { heartbeat: true }
+      rate-limited: Auto OTA check (Ace Host policy or GitHub latest)
   graceful stop:
       POST /api/device/lwt { online: false }
 ```
 
 Auth: `Authorization: Bearer <device_token>` + `X-Device-Id: <uuid>`.
+
+Paths above are relative to `api_base` = `https://www.typhooneight.com/lynxdevices`.
 
 ---
 
@@ -210,7 +224,7 @@ Auth: `Authorization: Bearer <device_token>` + `X-Device-Id: <uuid>`.
 ```
 platformio.ini
 include/          pins, config, wifi_manager, secrets.example.h, …
-src/              main, wifi_manager (SoftAP+reset), nvs, https client, ota, pwm, nrf24 stub
+src/              main, wifi_manager (SoftAP+reset), nvs, https client, ota, ota_auto, pwm, nrf24 stub
 scripts/          package-release.sh
 .github/workflows release-firmware.yml (tag → Release assets)
 ```
