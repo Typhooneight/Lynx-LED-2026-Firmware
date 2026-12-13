@@ -51,7 +51,7 @@ On-device **colour-cycle** (`set_colour_cycle`) matches App colour-cycle: RGB/RG
 |------|--------|
 | PCA9685 @ `0x40` | Init + set channel / all-off |
 | NRF24 | Pin map + stub init |
-| SoftAP provision | `Lynx-{last4}` AP + captive HTML / JSON — **Wi‑Fi SSID+password only** (no token) |
+| SoftAP provision | `Lynx LED-{last4}` AP + captive HTML / JSON — **Wi‑Fi SSID+password only** (no token) |
 | Wi‑Fi reset | FLASH ≥4s clears STA creds and restarts into SoftAP |
 | Wi‑Fi STA | Connect from NVS after SoftAP (or local `secrets.h`) |
 | NVS (EEPROM blob) | `serial`, `device_id`, `device_token`, `claim_secret`, Wi‑Fi, `api_base`, last static state |
@@ -82,7 +82,7 @@ SoftAP gets the device onto home Wi‑Fi. Claim/token binding is a separate late
 
 ### AP identity
 
-- SSID: `Lynx-{last 4 of serial}` (uppercase)
+- SSID: `Lynx LED-{last 4 of serial}` (product label + hyphen + uppercase last4; e.g. `Lynx LED-ABCD`)
 - Fallback: first 4 hex of `device_id` (hyphens stripped), else chip id nibble
 - IP: **`192.168.4.1`** (open AP, captive DNS redirects)
 - Captive HTML scans nearby SSIDs for manual fallback
@@ -118,12 +118,12 @@ Optional extras (ignored if absent): `device_id`, `device_token`, `api_base` —
 ### How to test SoftAP
 
 1. Flash a board **without** `secrets.h` / without Wi‑Fi in NVS (or hold FLASH ≥4s to clear Wi‑Fi).
-2. Serial monitor should print `[wifi] SoftAP portal started ssid=Lynx-….`
+2. Serial monitor should print `[wifi] SoftAP portal started ssid=Lynx LED-….`
 3. Join that AP; open `http://192.168.4.1/` (captive page may open automatically).
 4. Pick home SSID, enter Wi‑Fi password, Save — or POST JSON:
 
 ```bash
-# From a host connected to Lynx-XXXX:
+# From a host connected to Lynx LED-XXXX:
 curl -sS -X POST http://192.168.4.1/ \
   -H 'Content-Type: application/json' \
   -d '{"wifi_ssid":"YOUR_HOME_SSID","wifi_password":"YOUR_HOME_PASS"}'
@@ -198,7 +198,7 @@ Admin pin/hold/force remains coordinated with Ace Host (`/lynxdevices` Admin →
 
 ```
 no wifi_ssid (or FLASH reset)
-  → SoftAP Lynx-**** @ 192.168.4.1
+  → SoftAP Lynx LED-**** @ 192.168.4.1
   → POST / form { wifi_ssid, wifi_password } only — no token/key
   → NVS store Wi‑Fi; restart → STA
 

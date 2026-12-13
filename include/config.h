@@ -5,11 +5,21 @@
  */
 
 #ifndef LYNX_FIRMWARE_VERSION
-#define LYNX_FIRMWARE_VERSION "0.7.0"
+#define LYNX_FIRMWARE_VERSION "0.7.1"
 #endif
 
 #ifndef LYNX_HW_REVISION
 #define LYNX_HW_REVISION "esp8266-pwm-v1"
+#endif
+
+/**
+ * Product display label for provision discovery name:
+ * SoftAP SSID = "{LYNX_PRODUCT_LABEL}-{last4 serial}" e.g. "Lynx LED-ABCD".
+ * ESP8266 has no BLE; this SoftAP name is the advertised provision identity.
+ * Future ESP32 BLE GAP should use the same format.
+ */
+#ifndef LYNX_PRODUCT_LABEL
+#define LYNX_PRODUCT_LABEL "Lynx LED"
 #endif
 
 /** Default Ace Host API base (no trailing slash, no /api suffix). Overridable via SoftAP / NVS / secrets.h. */

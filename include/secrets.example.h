@@ -8,7 +8,7 @@
  *
  * Production / SoftAP checklist (no secrets.h required):
  *   1. Flash firmware; optional burn serial/device_id into NVS
- *   2. Device opens SoftAP Lynx-{last4 serial} @ http://192.168.4.1/
+ *   2. Device opens SoftAP Lynx LED-{last4 serial} @ http://192.168.4.1/
  *   3. Captive form / JSON: wifi_ssid + wifi_password only (no token/key)
  *   4. Device stores Wi‑Fi, joins STA; claim/token comes later
  *

@@ -518,7 +518,8 @@ String softApSsid(const String& serialOrShortId) {
     suffix = suffix.substring(suffix.length() - 4);
   }
   suffix.toUpperCase();
-  return String(F("Lynx-")) + suffix;
+  // Product label + hyphen + last4 (LL-70); not truncated "Lynx-{last4}".
+  return String(F(LYNX_PRODUCT_LABEL "-")) + suffix;
 }
 
 bool inSoftApMode() {

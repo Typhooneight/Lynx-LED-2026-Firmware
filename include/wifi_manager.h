@@ -19,7 +19,7 @@ bool isConnected();
 void loop();
 bool inSoftApMode();
 
-/** SoftAP name helper: Lynx-{suffix} (last 4 chars of serial / short id). */
+/** SoftAP name helper: "{LYNX_PRODUCT_LABEL}-{last4}" e.g. Lynx LED-ABCD. */
 String softApSsid(const String& serialOrShortId);
 
 }  // namespace wifi
